@@ -51,3 +51,10 @@ The designated participant who paid the overall bill. Other participants owe the
 
 #### Weighted Allocation
 An allocation where the assigned quantity is represented as a decimal/floating-point number (e.g. nights, distance weight, or split ratios) instead of an integer.
+
+---
+
+### Diagnostics & Quality
+
+#### Scan Issue Report
+A voluntary diagnostic submission triggered from an OCR scan failure or a Bill total mismatch to help fix parsing defects. It captures stripped Bill diagnostics (Items, Adjustments, totals, and error context, excluding Participants and Allocations) along with an optional user note and an optional opt-in Bill photo.
