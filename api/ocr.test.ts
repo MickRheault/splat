@@ -186,11 +186,18 @@ describe('OCR API Limit Enforcement', () => {
     expect(res.json).toHaveBeenCalledWith(fakeGeminiResponse);
     expect(mockIncr).toHaveBeenCalled();
   });
+});
 
-  test('sends OCR prompt instructing inclusive tax flagging, omitting zero-value adjustments, and non-included total equation (#75)', async () => {
+describe('OCR API Prompt Construction', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    process.env.KV_REST_API_URL = 'http://localhost';
+    process.env.KV_REST_API_TOKEN = 'mock-token';
     process.env.GEMINI_API_KEY = 'test-key';
     mockGet.mockResolvedValue(null);
+  });
 
+  test('sends OCR prompt instructing Inclusive Adjustment flagging, omitting zero-value Adjustments, and non-included total equation (#75)', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({

@@ -4,6 +4,7 @@ import { Preferences } from '@capacitor/preferences'
 import { billingManager, getDeviceId, createDefaultUsage, DEFAULT_FREE_SCANS_LIMIT } from './services/billing'
 import { API_BASE_URL } from './config'
 import { OCR_EXTRACTION_PROMPT } from '../server/ocrPrompt'
+import { reconcileScannedAdjustments } from './services/ocrReconciliation'
 
 export { getDeviceId }
 
@@ -104,96 +105,6 @@ export interface Item {
 export interface Participant {
   id: string
   name: string
-}
-
-const TAX_ADJUSTMENT_REGEX = /(?:^|[\s(/\-_.])(vat|tax|gst|hst|pst|qst|tva|iva|mwst|btw|sst|ctax|consumption\s+tax|igv|impuesto|steuer|imp[oô]t)(?:$|[\s)/\-_.%\d])/i
-
-const isTaxAdjustmentName = (name: string): boolean => TAX_ADJUSTMENT_REGEX.test(name || '')
-
-const toCents = (value: number): number => Math.round(value * 100)
-
-function findMatchingSubset(
-  candidates: Adjustment[],
-  deltaCents: number
-): Adjustment[] | null {
-  const capped = candidates.slice(0, 10)
-  // Prefer single-adjustment match before multi-adjustment subsets
-  for (const adj of capped) {
-    if (toCents(adj.value) === deltaCents) return [adj]
-  }
-  const totalMasks = 1 << capped.length
-  for (let mask = 1; mask < totalMasks; mask++) {
-    if ((mask & (mask - 1)) === 0) continue // already checked singletons
-    let sumCents = 0
-    for (let i = 0; i < capped.length; i++) {
-      if (mask & (1 << i)) sumCents += toCents(capped[i].value)
-    }
-    if (sumCents === deltaCents) {
-      return capped.filter((_, i) => Boolean(mask & (1 << i)))
-    }
-  }
-  return null
-}
-
-function reconcileScannedAdjustments(
-  adjustments: Adjustment[],
-  computedSubtotal: number,
-  tipInput: number,
-  expectedTotal: number
-): void {
-  const computedAdjustments = sumAdditiveAdjustments(adjustments, computedSubtotal)
-  const currentCents = toCents(computedSubtotal + computedAdjustments + tipInput)
-  const targetCents = toCents(expectedTotal)
-  if (currentCents === targetCents) return
-
-  const diffCents = currentCents - targetCents
-  const additiveTaxAdjustments = adjustments.filter(
-    adj => !adj.included && isTaxAdjustmentName(adj.name)
-  )
-
-  // Pass 1: Mark single or multiple additive tax-named Adjustments as included
-  const inclusiveMatch = findMatchingSubset(additiveTaxAdjustments, diffCents)
-  if (inclusiveMatch) {
-    inclusiveMatch.forEach(adj => { adj.included = true })
-    return
-  }
-
-  // Pass 2: Flip erroneously marked included tax-named Adjustments back to additive
-  const includedTaxAdjustments = adjustments.filter(
-    adj => adj.included && isTaxAdjustmentName(adj.name)
-  )
-  const exclusiveMatch = findMatchingSubset(includedTaxAdjustments, -diffCents)
-  if (exclusiveMatch) {
-    exclusiveMatch.forEach(adj => { adj.included = false })
-    return
-  }
-
-  // Pass 3a: Flip sign of a single additive Adjustment (e.g. rounding -0.20 -> +0.20)
-  for (const adj of adjustments) {
-    if (adj.included) continue
-    const flippedVal = -adj.value
-    const testCents = toCents(computedSubtotal + (computedAdjustments - adj.value + flippedVal) + tipInput)
-    if (testCents === targetCents) {
-      adj.value = flippedVal
-      return
-    }
-  }
-
-  // Pass 3b: Combine sign-flipping one additive non-tax Adjustment with marking tax-named Adjustment(s) included
-  if (additiveTaxAdjustments.length > 0) {
-    for (const adj of adjustments) {
-      if (adj.included || isTaxAdjustmentName(adj.name)) continue
-      const flippedVal = -adj.value
-      const flippedCents = toCents(computedSubtotal + (computedAdjustments - adj.value + flippedVal) + tipInput)
-      const remainingDiffCents = flippedCents - targetCents
-      const combinedMatch = findMatchingSubset(additiveTaxAdjustments, remainingDiffCents)
-      if (combinedMatch) {
-        adj.value = flippedVal
-        combinedMatch.forEach(taxAdj => { taxAdj.included = true })
-        return
-      }
-    }
-  }
 }
 
 export interface Adjustment {
@@ -525,7 +436,7 @@ export const store = reactive({
           id: `adj_${Date.now()}_${idx}`,
           name: adj.name || 'Tax',
           value: Number(adj.value) || 0,
-          ...(adj.included ? { included: true } : { included: false })
+          included: adj.included === true
         }))
         .filter((adj: Adjustment) => adj.value !== 0)
       this.tipInput = Number(result.tip) || 0

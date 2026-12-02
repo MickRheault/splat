@@ -1470,24 +1470,29 @@ describe('Splat Core Store & Math Logic', () => {
       store.reset()
       store.apiKey = 'test-key'
 
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }]
-          }),
-          { status: 200 }
+      let capturedRequestBody: string | undefined
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+        capturedRequestBody = typeof init?.body === 'string' ? init.body : undefined
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }]
+            }),
+            { status: 200 }
+          )
         )
-      )
+      })
       try {
         await store.parseWithGemini('data:image/png;base64,abcdef')
       } finally {
         fetchSpy.mockRestore()
         vi.unstubAllEnvs()
       }
+      return capturedRequestBody
     }
 
-    test('preserves included flag from OCR, drops zero-value scanned Adjustments, and keeps manual addAdjustment(0)', async () => {
-      await mockOcrScan({
+    test('dev direct-Gemini path sends Inclusive Adjustment prompt, preserves strict boolean included flag, drops zero-value scanned Adjustments, and keeps manual addAdjustment(0)', async () => {
+      const requestBody = await mockOcrScan({
         restaurant: 'French Bistro',
         total: 2750.00,
         currencySymbol: '฿',
@@ -1497,10 +1502,17 @@ describe('Splat Core Store & Math Logic', () => {
         ],
         adjustments: [
           { name: 'Discount Details', value: 0.00 },
-          { name: 'VAT', value: 179.91, included: true }
+          { name: 'VAT', value: 179.91, included: true },
+          { name: 'Service Charge', value: 0.00, included: 'false' }
         ],
         tip: 0
       })
+
+      const parsedBody = JSON.parse(requestBody || '{}')
+      const promptText: string = parsedBody.contents[0].parts[0].text
+      expect(promptText).toContain('"included": true')
+      expect(promptText).toMatch(/0\.00/)
+      expect(promptText).toContain('sum(items price) + sum(non-included adjustments value) + tip = total')
 
       expect(store.adjustments).toHaveLength(1)
       expect(store.adjustments[0]).toMatchObject({
@@ -1511,7 +1523,7 @@ describe('Splat Core Store & Math Logic', () => {
       expect(totalAdjustments.value).toBe(0)
       expect(totalBill.value).toBe(2750)
 
-      // Manual + Add Line still creates a 0.00 Adjustment row
+      // Manual + Add Line still creates a 0.00 Adjustment
       store.addAdjustment('Service Charge', 0)
       expect(store.adjustments).toHaveLength(2)
       expect(store.adjustments[1]).toMatchObject({ name: 'Service Charge', value: 0 })
@@ -1633,6 +1645,43 @@ describe('Splat Core Store & Math Logic', () => {
       expect(discount).toMatchObject({ value: -50, included: false })
       expect(vat).toMatchObject({ value: 62.15, included: true })
       expect(totalBill.value).toBe(950)
+    })
+
+    test('handles punctuation/plural tax labels, string "false" included coercion, negative tax refunds, and sub-cent subset sums safely', async () => {
+      // Punctuation & plural labels: VAT:, VAT(7%), 7%VAT, Taxes
+      await mockOcrScan({
+        restaurant: 'Euro Diner',
+        total: 200.00,
+        items: [{ name: 'Meal', price: 200, quantity: 1 }],
+        adjustments: [
+          { name: 'VAT(7%)', value: 5.004 },
+          { name: 'Taxes:', value: 5.004 }
+        ],
+        tip: 0
+      })
+      expect(store.adjustments.every(a => a.included === true)).toBe(true)
+      expect(totalBill.value).toBe(200)
+
+      // String "false" from LLM must not coerce to included: true on a non-tax Adjustment
+      await mockOcrScan({
+        restaurant: 'Service Fee Cafe',
+        total: 110.00,
+        items: [{ name: 'Meal', price: 100, quantity: 1 }],
+        adjustments: [{ name: 'Service Charge', value: 10, included: 'false' }],
+        tip: 0
+      })
+      expect(store.adjustments[0].included).toBe(false)
+      expect(totalBill.value).toBe(110)
+
+      // Negative Pre-tax Discount or Tax Refund must never be auto-marked included: true
+      await mockOcrScan({
+        restaurant: 'Refund Cafe',
+        total: 100.00,
+        items: [{ name: 'Meal', price: 100, quantity: 1 }],
+        adjustments: [{ name: 'Pre-tax Discount', value: -5.00 }],
+        tip: 0
+      })
+      expect(store.adjustments[0].included).toBe(false)
     })
   })
 })
