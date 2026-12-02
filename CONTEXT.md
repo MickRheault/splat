@@ -16,7 +16,10 @@ A specific purchased product or service line on the bill. Each item has a name, 
 A person designated to pay for a share of the bill.
 
 #### Adjustment
-A global surcharge or discount (such as tax, tip, or service fee) applied to the bill. Adjustments are split among participants proportionally based on their allocation totals.
+A global surcharge or discount (such as tax, tip, or service fee) applied to the bill. Additive adjustments are added to the bill total and split among participants proportionally based on their allocation totals.
+
+#### Inclusive Adjustment
+An adjustment (such as tax-inclusive VAT or GST) whose amount is already embedded in the item prices on the bill. It is displayed on the digital receipt and bill summary for parity with the original bill, but is excluded from the bill total and participant share calculations.
 
 ---
 
