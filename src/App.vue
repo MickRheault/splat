@@ -28,7 +28,9 @@ import {
   setStorageItem,
   removeStorageItem,
   getDeviceId,
-  calculateSplitBreakdown
+  calculateSplitBreakdown,
+  canReportOcrError,
+  type ScanIssueTrigger
 } from './store'
 import pkg from '../package.json'
 
@@ -1292,6 +1294,54 @@ const sharePersonToNative = async () => {
   }
 }
 
+// Scan Issue Report Modal State
+const isReportModalOpen = ref(false)
+const reportTrigger = ref<ScanIssueTrigger>('ocr_error')
+const reportNote = ref('')
+const reportIncludePhoto = ref(false)
+const reportWebsite = ref('')
+const isSubmittingReport = ref(false)
+const reportError = ref<string | null>(null)
+
+const hasReportableReceiptPhoto = computed(() =>
+  Boolean(store.receiptImage && store.receiptImage.startsWith('data:image/'))
+)
+
+const openScanIssueReportModal = (trigger: ScanIssueTrigger) => {
+  if (store.scanIssueReported) return
+  reportTrigger.value = trigger
+  reportNote.value = ''
+  reportIncludePhoto.value = false
+  reportWebsite.value = ''
+  reportError.value = null
+  isReportModalOpen.value = true
+}
+
+const handleSubmitScanIssueReport = async () => {
+  if (isSubmittingReport.value || store.scanIssueReported) return
+  isSubmittingReport.value = true
+  reportError.value = null
+  try {
+    const result = await store.submitScanIssueReport({
+      trigger: reportTrigger.value,
+      note: reportNote.value,
+      includePhoto: reportIncludePhoto.value,
+      appVersion: appVersion.value,
+      website: reportWebsite.value
+    })
+    if (result.ok) {
+      isReportModalOpen.value = false
+      reportNote.value = ''
+      reportIncludePhoto.value = false
+      reportWebsite.value = ''
+    } else {
+      reportError.value = result.error || 'Unable to send report right now. Please try again later.'
+    }
+  } finally {
+    isSubmittingReport.value = false
+  }
+}
+
 // Select all text in an input on focus
 const selectAllText = (event: Event) => {
   const target = event.target as HTMLInputElement
@@ -1498,6 +1548,16 @@ const selectAllText = (event: Event) => {
             class="p-button-text p-button-danger p-button-sm" 
             :style="{ height: 'auto', minWidth: 'auto', padding: '0 !important' }"
             @click="store.ocrError = null" 
+          />
+        </div>
+        <div v-if="canReportOcrError(store.ocrError)" class="flex justify-end mt-2">
+          <Button
+            :label="store.scanIssueReported ? 'Reported ✓' : 'Report Issue'"
+            :icon="store.scanIssueReported ? 'pi pi-check' : 'pi pi-flag'"
+            class="p-button-outlined p-button-sm text-xs py-1 px-2.5"
+            :class="store.scanIssueReported ? 'p-button-secondary' : 'p-button-danger'"
+            :disabled="store.scanIssueReported"
+            @click="openScanIssueReportModal('ocr_error')"
           />
         </div>
       </div>
@@ -1918,7 +1978,7 @@ const selectAllText = (event: Event) => {
           <!-- Expected Receipt Total Reconciliation Banner -->
           <div 
             v-if="store.expectedTotal !== null && Math.abs(totalBill - store.expectedTotal) > 0.01" 
-            class="mt-2.5 p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg flex flex-col gap-1 text-[11px] text-amber-200"
+            class="mt-2.5 p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg flex flex-col gap-1.5 text-[11px] text-amber-200"
           >
             <div class="flex items-center justify-between font-bold">
               <span class="flex items-center gap-1.5">
@@ -1927,8 +1987,18 @@ const selectAllText = (event: Event) => {
               </span>
               <span class="text-[10px] text-amber-300">Diff: {{ store.currencySymbol }}{{ (totalBill - store.expectedTotal).toFixed(2) }}</span>
             </div>
-            <div class="text-[10px] text-slate-300">
-              Scanned items don't match receipt total. Check item prices or rounding lines.
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[10px] text-slate-300">
+                Scanned items don't match receipt total. Check item prices or rounding lines.
+              </div>
+              <Button
+                :label="store.scanIssueReported ? 'Reported ✓' : 'Report Issue'"
+                :icon="store.scanIssueReported ? 'pi pi-check' : 'pi pi-flag'"
+                class="p-button-outlined p-button-sm text-[11px] py-1 px-2 shrink-0"
+                :class="store.scanIssueReported ? 'p-button-secondary' : 'text-amber-300 border-amber-500/50'"
+                :disabled="store.scanIssueReported"
+                @click="openScanIssueReportModal('total_mismatch')"
+              />
             </div>
           </div>
         </div>
@@ -3170,6 +3240,92 @@ const selectAllText = (event: Event) => {
           class="p-button-primary flex-1 p-button-sm font-bold" 
           :disabled="!adminPasscodeInput.trim()"
           @click="submitAdminPasscode" 
+        />
+      </div>
+    </div>
+  </Dialog>
+
+  <!-- Scan Issue Report Dialog -->
+  <Dialog
+    v-model:visible="isReportModalOpen"
+    modal
+    header="Report Scan Issue"
+    :style="{ width: '90%', maxWidth: '380px' }"
+    :draggable="false"
+    class="dark:bg-slate-900"
+  >
+    <div class="flex flex-col gap-3">
+      <p class="text-xs text-secondary leading-relaxed">
+        Send diagnostic details to help improve receipt scanning. Participant names and Allocations are never sent.
+      </p>
+
+      <!-- Hidden honeypot field -->
+      <input
+        v-model="reportWebsite"
+        type="text"
+        name="website"
+        autocomplete="off"
+        tabindex="-1"
+        aria-hidden="true"
+        style="position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none;"
+      />
+
+      <!-- Optional Note -->
+      <div class="flex flex-col gap-1">
+        <div class="flex justify-between items-center">
+          <label for="scan-issue-note" class="text-xs font-bold text-secondary uppercase tracking-wider">Note (Optional)</label>
+          <span class="text-[10px] text-secondary font-semibold">{{ reportNote.length }}/500</span>
+        </div>
+        <textarea
+          id="scan-issue-note"
+          v-model="reportNote"
+          rows="3"
+          maxlength="500"
+          placeholder="Optional: what was misread? (e.g. missed an item or tax)"
+          class="w-full p-2.5 text-xs rounded-lg border-2 border-slate-700 bg-slate-950/70 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-primary resize-none"
+          :disabled="isSubmittingReport"
+        ></textarea>
+      </div>
+
+      <!-- Opt-in Bill Photo Checkbox (unchecked by default) -->
+      <label
+        v-if="hasReportableReceiptPhoto"
+        class="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-800 bg-slate-950/40 cursor-pointer"
+      >
+        <input
+          v-model="reportIncludePhoto"
+          type="checkbox"
+          class="mt-0.5 shrink-0 accent-pink-500"
+          :disabled="isSubmittingReport"
+        />
+        <span class="text-xs text-slate-200 leading-snug">
+          Attach scanned Bill photo to help fix this bug (used only for debugging and deleted once resolved)
+        </span>
+      </label>
+
+      <!-- Inline non-blocking error alert -->
+      <div
+        v-if="reportError"
+        role="alert"
+        class="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 font-semibold"
+      >
+        {{ reportError }}
+      </div>
+
+      <div class="flex gap-2 mt-1">
+        <Button
+          label="Cancel"
+          class="p-button-outlined p-button-secondary flex-1 p-button-sm"
+          :disabled="isSubmittingReport"
+          @click="isReportModalOpen = false"
+        />
+        <Button
+          :label="isSubmittingReport ? 'Sending...' : 'Send Report'"
+          icon="pi pi-send"
+          class="p-button-primary flex-1 p-button-sm font-bold"
+          :loading="isSubmittingReport"
+          :disabled="isSubmittingReport || store.scanIssueReported"
+          @click="handleSubmitScanIssueReport"
         />
       </div>
     </div>
