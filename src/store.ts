@@ -883,8 +883,11 @@ export const tipAmount = computed(() => {
   return Number(store.tipInput) || 0
 })
 
-export function sumAdditiveAdjustments(adjustments: any[], itemsSubtotalVal = 0): number {
-  return (adjustments || []).reduce((sum: number, adj: any) => {
+export function sumAdditiveAdjustments(
+  adjustments: ReadonlyArray<Partial<Adjustment> & { type?: string }>,
+  itemsSubtotalVal = 0
+): number {
+  return (adjustments || []).reduce((sum: number, adj) => {
     if (adj.included) return sum
     const val = Number(adj.value) || 0
     if (adj.type === 'percent' || adj.type === 'percentage') {

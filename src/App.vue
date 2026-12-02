@@ -1903,7 +1903,7 @@ const selectAllText = (event: Event) => {
             class="flex justify-between text-xs text-secondary/90"
             :class="{ 'receipt-adj-included': adj.included }"
           >
-            <span>{{ adj.name.toUpperCase() }}{{ adj.included ? ' (INCL.)' : '' }}:</span>
+            <span>{{ (adj.name || '').toUpperCase() }}{{ adj.included ? ' (INCL.)' : '' }}:</span>
             <span>{{ store.currencySymbol }}{{ (Number(adj.value) || 0).toFixed(2) }}</span>
           </div>
           
