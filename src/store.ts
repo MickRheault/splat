@@ -109,6 +109,7 @@ export interface Adjustment {
   id: string
   name: string
   value: number
+  included?: boolean
 }
 
 // Mock receipt templates for testing
@@ -304,6 +305,13 @@ export const store = reactive({
 
   removeAdjustment(id: string) {
     this.adjustments = this.adjustments.filter(a => a.id !== id)
+    this.saveToLocalStorage()
+  },
+
+  toggleAdjustmentIncluded(id: string) {
+    const adj = this.adjustments.find(a => a.id === id)
+    if (!adj) return
+    adj.included = !adj.included
     this.saveToLocalStorage()
   },
 
@@ -876,7 +884,10 @@ export const tipAmount = computed(() => {
 })
 
 export const totalAdjustments = computed(() => {
-  return store.adjustments.reduce((sum, adj) => sum + (Number(adj.value) || 0), 0)
+  return store.adjustments.reduce((sum, adj) => {
+    if (adj.included) return sum
+    return sum + (Number(adj.value) || 0)
+  }, 0)
 })
 
 export const totalBill = computed(() => {
@@ -1026,7 +1037,8 @@ export const shareTextSummary = computed(() => {
   
   store.adjustments.forEach(adj => {
     if (adj.value !== 0) {
-      text += `🏛️ ${adj.name}: ${currency}${adj.value.toFixed(2)}\n`
+      const label = adj.included ? `${adj.name} (included)` : adj.name
+      text += `🏛️ ${label}: ${currency}${adj.value.toFixed(2)}\n`
     }
   })
   
@@ -1047,6 +1059,7 @@ export function calculateSplitBreakdown(split: any) {
   // 2. Calculate adjustments
   const adjustments = split.adjustments || []
   const totalAdjustmentsVal = adjustments.reduce((sum: number, adj: any) => {
+    if (adj.included) return sum
     const val = Number(adj.value) || 0
     if (adj.type === 'percent' || adj.type === 'percentage') {
       return sum + (itemsSubtotalVal * (val / 100))

@@ -1846,7 +1846,7 @@ const selectAllText = (event: Event) => {
             <div 
               v-for="adj in store.adjustments" 
               :key="adj.id" 
-              class="item-row"
+              class="item-row adjustment-row"
             >
                <InputText 
                  v-model="adj.name" 
@@ -1864,6 +1864,17 @@ const selectAllText = (event: Event) => {
                  class="item-price-input" 
                  @focus="selectAllText"
                />
+               <button
+                 type="button"
+                 data-testid="adj-included-toggle"
+                 class="adj-included-toggle"
+                 :class="{ 'is-included': adj.included }"
+                 :aria-pressed="Boolean(adj.included)"
+                 :title="adj.included ? 'Already included in item prices (tap to add on top)' : 'Added on top of subtotal (tap if already included in prices)'"
+                 @click="store.toggleAdjustmentIncluded(adj.id)"
+               >
+                 {{ adj.included ? 'Incl.' : '+ Add' }}
+               </button>
                <Button 
                  icon="pi pi-trash" 
                  class="item-delete-btn" 
@@ -1890,8 +1901,9 @@ const selectAllText = (event: Event) => {
             v-for="adj in store.adjustments" 
             :key="adj.id" 
             class="flex justify-between text-xs text-secondary/90"
+            :class="{ 'receipt-adj-included': adj.included }"
           >
-            <span>{{ adj.name.toUpperCase() }}:</span>
+            <span>{{ adj.name.toUpperCase() }}{{ adj.included ? ' (INCL.)' : '' }}:</span>
             <span>{{ store.currencySymbol }}{{ adj.value.toFixed(2) }}</span>
           </div>
           
@@ -1917,7 +1929,7 @@ const selectAllText = (event: Event) => {
               <span class="text-[10px] text-amber-300">Diff: {{ store.currencySymbol }}{{ (totalBill - store.expectedTotal).toFixed(2) }}</span>
             </div>
             <div class="text-[10px] text-slate-300">
-              Scanned items don't match receipt total. Check item prices or rounding lines.
+              The AI scan may have misread a number. Check item prices, fees/taxes, or rounding lines.
             </div>
           </div>
         </div>

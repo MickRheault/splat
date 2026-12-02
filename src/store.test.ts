@@ -1329,5 +1329,91 @@ describe('Splat Core Store & Math Logic', () => {
       expect(shareTextSummary.value).toContain('Rounding: -$0.01')
     })
   })
+
+  describe('Inclusive Adjustments (#74)', () => {
+    test('excludes Inclusive Adjustments from totalAdjustments, totalBill, and participant shares while keeping additive Adjustments', () => {
+      store.reset()
+      store.participants = [
+        { id: 'p1', name: 'Alice' },
+        { id: 'p2', name: 'Bob' }
+      ]
+      store.items = [
+        { id: 'i1', name: 'Tartiflette', price: 1750, quantity: 1, assignedTo: ['p1'] },
+        { id: 'i2', name: 'Cordon bleu', price: 1000, quantity: 1, assignedTo: ['p2'] }
+      ]
+      store.adjustments = [
+        { id: 'a1', name: 'VAT', value: 179.91, included: true },
+        { id: 'a2', name: 'Service Charge', value: 100 } // omitted included defaults to false (backwards-compatible)
+      ]
+      store.tipInput = 0
+      store.tipType = 'flat'
+
+      expect(totalAdjustments.value).toBe(100)
+      expect(totalBill.value).toBe(2850)
+
+      const breakdown = billBreakdown.value
+      expect(breakdown[0].total + breakdown[1].total).toBeCloseTo(2850, 2)
+      expect(breakdown[0].tax + breakdown[1].tax).toBeCloseTo(100, 2)
+
+      // Toggling VAT from included -> additive adds 179.91 immediately
+      store.toggleAdjustmentIncluded('a1')
+      expect(store.adjustments[0].included).toBe(false)
+      expect(totalAdjustments.value).toBeCloseTo(279.91, 2)
+      expect(totalBill.value).toBeCloseTo(3029.91, 2)
+
+      // Toggling back returns to 2850
+      store.toggleAdjustmentIncluded('a1')
+      expect(store.adjustments[0].included).toBe(true)
+      expect(totalBill.value).toBe(2850)
+    })
+
+    test('calculateSplitBreakdown excludes Inclusive Adjustments and remains backwards-compatible with saved Bills', () => {
+      const result = calculateSplitBreakdown({
+        participants: [
+          { id: 'p1', name: 'Alice' },
+          { id: 'p2', name: 'Bob' }
+        ],
+        items: [
+          { id: 'i1', name: 'Crème brulee', price: 2000, quantity: 1, assignedTo: ['p1'] },
+          { id: 'i2', name: 'Tartiflette', price: 750, quantity: 1, assignedTo: ['p2'] }
+        ],
+        adjustments: [
+          { id: 'a1', name: 'VAT', value: 179.91, included: true },
+          { id: 'a2', name: 'Discount', value: -50 } // no included property -> additive
+        ],
+        tipInput: 0,
+        tipType: 'flat'
+      })
+
+      const totalSum = result.reduce((sum: number, p: any) => sum + p.total, 0)
+      expect(Math.round(totalSum * 100) / 100).toBe(2700)
+      expect(Math.round((result[0].tax + result[1].tax) * 100) / 100).toBe(-50)
+    })
+
+    test('shareTextSummary labels Inclusive Adjustments as (included) in receipt footer and excludes them from participant fees', () => {
+      store.reset()
+      store.billName = '2026-11-29 - French Bistro'
+      store.currencySymbol = '$'
+      store.participants = [
+        { id: 'p1', name: 'Alice' },
+        { id: 'p2', name: 'Bob' }
+      ]
+      store.items = [
+        { id: 'i1', name: 'Crème brulee', price: 1500, quantity: 1, assignedTo: ['p1'] },
+        { id: 'i2', name: 'Tartiflette', price: 1250, quantity: 1, assignedTo: ['p2'] }
+      ]
+      store.adjustments = [
+        { id: 'a1', name: 'VAT', value: 179.91, included: true }
+      ]
+      store.tipInput = 0
+      store.tipType = 'flat'
+
+      const summary = shareTextSummary.value
+      expect(summary).toContain('🧾 Subtotal: $2750.00')
+      expect(summary).toContain('🏛️ VAT (included): $179.91')
+      expect(summary).toContain('💰 Total Bill: $2750.00')
+      expect(summary).not.toContain('Adjustments/Fees:')
+    })
+  })
 })
 
