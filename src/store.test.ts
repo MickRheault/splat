@@ -1331,6 +1331,139 @@ describe('Splat Core Store & Math Logic', () => {
     })
   })
 
+  describe('Inclusive Adjustments (#74)', () => {
+    test('excludes Inclusive Adjustments from totalAdjustments, totalBill, and participant shares while keeping additive Adjustments', () => {
+      store.reset()
+      store.participants = [
+        { id: 'p1', name: 'Alice' },
+        { id: 'p2', name: 'Bob' }
+      ]
+      store.items = [
+        { id: 'i1', name: 'Tartiflette', price: 1750, quantity: 1, assignedTo: ['p1'] },
+        { id: 'i2', name: 'Cordon bleu', price: 1000, quantity: 1, assignedTo: ['p2'] }
+      ]
+      store.adjustments = [
+        { id: 'a1', name: 'VAT', value: 179.91, included: true },
+        { id: 'a2', name: 'Service Charge', value: 100 } // omitted included defaults to false (backwards-compatible)
+      ]
+      store.tipInput = 0
+      store.tipType = 'flat'
+
+      expect(totalAdjustments.value).toBe(100)
+      expect(totalBill.value).toBe(2850)
+
+      const breakdown = billBreakdown.value
+      expect(breakdown[0].total + breakdown[1].total).toBeCloseTo(2850, 2)
+      expect(breakdown[0].tax + breakdown[1].tax).toBeCloseTo(100, 2)
+
+      // Toggling VAT from included -> additive adds 179.91 immediately to totalBill and billBreakdown
+      store.toggleAdjustmentIncluded('a1')
+      expect(store.adjustments[0].included).toBe(false)
+      expect(totalAdjustments.value).toBeCloseTo(279.91, 2)
+      expect(totalBill.value).toBeCloseTo(3029.91, 2)
+      const toggledBreakdown = billBreakdown.value
+      expect(Math.round((toggledBreakdown[0].total + toggledBreakdown[1].total) * 100) / 100).toBe(3029.91)
+      expect(Math.round((toggledBreakdown[0].tax + toggledBreakdown[1].tax) * 100) / 100).toBe(279.91)
+
+      // Toggling back returns to 2850 and updates Participant shares immediately
+      store.toggleAdjustmentIncluded('a1')
+      expect(store.adjustments[0].included).toBe(true)
+      expect(totalBill.value).toBe(2850)
+      const restoredBreakdown = billBreakdown.value
+      expect(Math.round((restoredBreakdown[0].total + restoredBreakdown[1].total) * 100) / 100).toBe(2850)
+      expect(Math.round((restoredBreakdown[0].tax + restoredBreakdown[1].tax) * 100) / 100).toBe(100)
+    })
+
+    test('calculateSplitBreakdown excludes Inclusive Adjustments and remains backwards-compatible with saved Bills', () => {
+      const result = calculateSplitBreakdown({
+        participants: [
+          { id: 'p1', name: 'Alice' },
+          { id: 'p2', name: 'Bob' }
+        ],
+        items: [
+          { id: 'i1', name: 'Crème brulee', price: 2000, quantity: 1, assignedTo: ['p1'] },
+          { id: 'i2', name: 'Tartiflette', price: 750, quantity: 1, assignedTo: ['p2'] }
+        ],
+        adjustments: [
+          { id: 'a1', name: 'VAT', value: 179.91, included: true },
+          { id: 'a2', name: 'Discount', value: -50 } // no included property -> additive
+        ],
+        tipInput: 0,
+        tipType: 'flat'
+      })
+
+      const totalSum = result.reduce((sum: number, p: any) => sum + p.total, 0)
+      expect(Math.round(totalSum * 100) / 100).toBe(2700)
+      expect(Math.round((result[0].tax + result[1].tax) * 100) / 100).toBe(-50)
+    })
+
+    test('shareTextSummary labels Inclusive Adjustments as (included) in Bill summary and excludes them from Participant Adjustments', () => {
+      store.reset()
+      store.billName = '2026-11-29 - French Bistro'
+      store.currencySymbol = '$'
+      store.participants = [
+        { id: 'p1', name: 'Alice' },
+        { id: 'p2', name: 'Bob' }
+      ]
+      store.items = [
+        { id: 'i1', name: 'Crème brulee', price: 1500, quantity: 1, assignedTo: ['p1'] },
+        { id: 'i2', name: 'Tartiflette', price: 1250, quantity: 1, assignedTo: ['p2'] }
+      ]
+      store.adjustments = [
+        { id: 'a1', name: 'VAT', value: 179.91, included: true },
+        { id: 'a2', name: 'Zero VAT', value: 0, included: true },
+        { id: 'a3', name: 'Cleared Adjustment', value: null as any, included: true }
+      ]
+      store.tipInput = 0
+      store.tipType = 'flat'
+
+      const summary = shareTextSummary.value
+      expect(summary).toContain('🧾 Subtotal: $2750.00')
+      expect(summary).toContain('🏛️ VAT (included): $179.91')
+      expect(summary).not.toContain('Zero VAT')
+      expect(summary).not.toContain('Cleared Adjustment')
+      expect(summary).toContain('💰 Total Bill: $2750.00')
+      expect(summary).not.toContain('Adjustments/Fees:')
+
+      // Mixed Bill: additive Service Charge applies to Participant Adjustments while Inclusive VAT does not
+      store.adjustments.push({ id: 'a4', name: 'Service Charge', value: 110, included: false })
+      const mixedSummary = shareTextSummary.value
+      expect(mixedSummary).toContain('🏛️ VAT (included): $179.91')
+      expect(mixedSummary).toContain('🏛️ Service Charge: $110.00')
+      expect(mixedSummary).toContain('💰 Total Bill: $2860.00')
+      expect(mixedSummary).toContain('Adjustments/Fees: $60.00') // Alice: 1500/2750 * 110 = 60.00
+      expect(mixedSummary).toContain('Adjustments/Fees: $50.00') // Bob: 1250/2750 * 110 = 50.00
+    })
+
+    test('persists Inclusive Adjustment flag through localStorage and history without aliasing saved Bill entries', async () => {
+      store.reset()
+      store.splitId = 'bill_inclusive_persist'
+      store.items = [{ id: 'i1', name: 'Dish', price: 2750, quantity: 1, assignedTo: [] }]
+      store.adjustments = [{ id: 'a1', name: 'VAT', value: 179.91, included: true }]
+      await store.saveToLocalStorage()
+
+      store.adjustments = []
+      await store.loadFromLocalStorage()
+      expect(store.adjustments[0].included).toBe(true)
+
+      const savedBill = {
+        splitId: 'bill_history_1',
+        billName: 'History Bill',
+        items: [{ id: 'i1', name: 'Dish', price: 2750, quantity: 1, assignedTo: [] }],
+        participants: [],
+        adjustments: [{ id: 'a1', name: 'VAT', value: 179.91, included: true }],
+        tipInput: 0,
+        tipType: 'flat',
+        currencySymbol: '$'
+      }
+      await store.loadSplit(savedBill)
+      store.toggleAdjustmentIncluded('a1')
+
+      expect(store.adjustments[0].included).toBe(false)
+      expect(savedBill.adjustments[0].included).toBe(true) // Saved history entry not mutated in place
+    })
+  })
+
   describe('Scan Issue Report Submission Seam', () => {
     afterEach(() => {
       vi.useRealTimers()
@@ -1479,9 +1612,9 @@ describe('Splat Core Store & Math Logic', () => {
           tipInput: 10,
           tipType: 'percentage',
           tipAmount: 37,
-          computedTotal: 469.9,
+          computedTotal: 444,
           expectedTotal: 500,
-          diff: -30.1
+          diff: -56
         })
 
         // Privacy assertions: no Participants, Allocations, item IDs, or billName

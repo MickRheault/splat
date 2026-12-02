@@ -673,6 +673,39 @@ input[type="text"]:focus, input[type="password"]:focus {
   max-width: calc(100% - 68px - 32px - 16px) !important; /* Locks width to remaining space */
 }
 
+.adjustment-row {
+  gap: 0 !important;
+}
+
+.adjustment-row > * + * {
+  margin-left: 6px !important;
+}
+
+.adjustment-row .item-name-input {
+  max-width: none !important;
+}
+
+.adj-included-toggle {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 2px solid #000000;
+  background-color: #262223;
+  color: #f8fafc;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.adj-included-toggle.is-included {
+  background-color: #44403c;
+  border-color: #a8a29e;
+  color: #e7e5e4;
+}
+
 .item-price-input,
 .item-price-input .p-inputnumber-input {
   width: 68px !important;
@@ -926,6 +959,12 @@ input[type="text"]:focus, input[type="password"]:focus {
 
 .receipt-totals-sticker span {
   color: #000000 !important;
+}
+
+.receipt-totals-sticker .receipt-adj-included span {
+  color: #78716c !important;
+  font-style: italic;
+  font-weight: 500;
 }
 
 .receipt-totals-sticker .divider {

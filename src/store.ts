@@ -355,6 +355,13 @@ export const store = reactive({
     this.saveToLocalStorage()
   },
 
+  toggleAdjustmentIncluded(id: string) {
+    const adj = this.adjustments.find(a => a.id === id)
+    if (!adj) return
+    adj.included = !adj.included
+    this.saveToLocalStorage()
+  },
+
   async parseWithGemini(imageSrc: string) {
     if (this.usageInfo && !this.usageInfo.passType && this.usageInfo.freeScansRemaining <= 0) {
       this.showPaywall = true
@@ -892,7 +899,7 @@ Return format must be EXACTLY this JSON structure:
     this.billName = split.billName
     this.items = split.items
     this.participants = split.participants
-    this.adjustments = split.adjustments
+    this.adjustments = JSON.parse(JSON.stringify(split.adjustments || []))
     this.tipInput = split.tipInput
     this.tipType = split.tipType
     this.currencySymbol = split.currencySymbol || '$'
@@ -1033,8 +1040,22 @@ export const tipAmount = computed(() => {
   return Number(store.tipInput) || 0
 })
 
+export function sumAdditiveAdjustments(
+  adjustments: ReadonlyArray<Partial<Adjustment> & { type?: string }>,
+  itemsSubtotalVal = 0
+): number {
+  return (adjustments || []).reduce((sum: number, adj) => {
+    if (adj.included) return sum
+    const val = Number(adj.value) || 0
+    if (adj.type === 'percent' || adj.type === 'percentage') {
+      return sum + (itemsSubtotalVal * (val / 100))
+    }
+    return sum + val
+  }, 0)
+}
+
 export const totalAdjustments = computed(() => {
-  return store.adjustments.reduce((sum, adj) => sum + (Number(adj.value) || 0), 0)
+  return sumAdditiveAdjustments(store.adjustments, itemsSubtotal.value)
 })
 
 export const totalBill = computed(() => {
@@ -1183,8 +1204,10 @@ export const shareTextSummary = computed(() => {
   text += `🧾 Subtotal: ${currency}${itemsSubtotal.value.toFixed(2)}\n`
   
   store.adjustments.forEach(adj => {
-    if (adj.value !== 0) {
-      text += `🏛️ ${adj.name}: ${currency}${adj.value.toFixed(2)}\n`
+    const val = Number(adj.value) || 0
+    if (val !== 0) {
+      const label = adj.included ? `${adj.name} (included)` : adj.name
+      text += `🏛️ ${label}: ${currency}${val.toFixed(2)}\n`
     }
   })
   
@@ -1203,14 +1226,7 @@ export function calculateSplitBreakdown(split: any) {
   const itemsSubtotalVal = activeItems.reduce((sum: number, item: any) => sum + (Number(item.price) || 0), 0)
   
   // 2. Calculate adjustments
-  const adjustments = split.adjustments || []
-  const totalAdjustmentsVal = adjustments.reduce((sum: number, adj: any) => {
-    const val = Number(adj.value) || 0
-    if (adj.type === 'percent' || adj.type === 'percentage') {
-      return sum + (itemsSubtotalVal * (val / 100))
-    }
-    return sum + val
-  }, 0)
+  const totalAdjustmentsVal = sumAdditiveAdjustments(split.adjustments || [], itemsSubtotalVal)
 
   // 3. Calculate tip
   const tipInput = split.tipInput || 0
