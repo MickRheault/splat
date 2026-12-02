@@ -907,6 +907,7 @@ describe('POST /api/report-bug', () => {
       expect(results.filter((s) => s === 200)).toHaveLength(3);
       expect(results.filter((s) => s === 429)).toHaveLength(2);
       expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(data.get('reportbug:dev:dev_secret_12345')).toBe(3);
     });
 
     test('does not burn Redis rate-limit quota when Telegram env vars are missing or Telegram returns 503', async () => {

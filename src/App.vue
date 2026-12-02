@@ -3301,7 +3301,7 @@ const selectAllText = (event: Event) => {
           :disabled="isSubmittingReport"
         />
         <span class="text-xs text-slate-200 leading-snug">
-          Attach scanned Bill photo to help fix this bug (used only for debugging and deleted once resolved)
+          Attach scanned Bill photo to help fix this issue (used only for debugging and deleted once resolved)
         </span>
       </label>
 

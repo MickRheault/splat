@@ -429,13 +429,14 @@ async function consumeRateLimit(
   key: string,
   limit: number,
   ttlSeconds: number,
-): Promise<{ allowed: boolean; incremented: boolean }> {
+): Promise<boolean> {
   const newCount = await kv.incr(key);
   await kv.expire(key, ttlSeconds, 'NX');
   if (newCount > limit) {
-    return { allowed: false, incremented: true };
+    await releaseRateLimit(kv, key);
+    return false;
   }
-  return { allowed: true, incremented: true };
+  return true;
 }
 
 async function releaseRateLimit(
@@ -498,8 +499,8 @@ export default async function handler(req: any, res: any) {
 
   try {
     const devKey = billingKey(`reportbug:dev:${report.deviceId}`);
-    const devLimit = await consumeRateLimit(kv, devKey, DEVICE_HOURLY_LIMIT, DEVICE_TTL_SECONDS);
-    if (!devLimit.allowed) {
+    const devAllowed = await consumeRateLimit(kv, devKey, DEVICE_HOURLY_LIMIT, DEVICE_TTL_SECONDS);
+    if (!devAllowed) {
       res.status(429).json({
         error: 'RATE_LIMIT_EXCEEDED',
         message: 'Too many issue reports sent recently. Please try again in an hour.',
@@ -512,8 +513,8 @@ export default async function handler(req: any, res: any) {
     const today = new Date().toISOString().slice(0, 10);
     const ipKey = ip !== 'unknown' ? billingKey(`reportbug:ip:${ip}:${today}`) : null;
     if (ipKey) {
-      const ipLimit = await consumeRateLimit(kv, ipKey, IP_DAILY_LIMIT, IP_TTL_SECONDS);
-      if (!ipLimit.allowed) {
+      const ipAllowed = await consumeRateLimit(kv, ipKey, IP_DAILY_LIMIT, IP_TTL_SECONDS);
+      if (!ipAllowed) {
         await releaseRateLimit(kv, consumedDevKey);
         consumedDevKey = null;
         res.status(429).json({
