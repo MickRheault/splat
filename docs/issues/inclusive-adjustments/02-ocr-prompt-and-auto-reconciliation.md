@@ -1,4 +1,4 @@
-# 02: OCR prompt and deterministic auto-reconciliation for inclusive taxes and zero-value lines
+# 02: OCR prompt and deterministic auto-reconciliation for Inclusive Adjustments and zero-value Adjustments
 
 **Parent:** #73
 

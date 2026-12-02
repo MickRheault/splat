@@ -850,7 +850,7 @@ Return format must be EXACTLY this JSON structure:
     this.billName = split.billName
     this.items = split.items
     this.participants = split.participants
-    this.adjustments = split.adjustments
+    this.adjustments = JSON.parse(JSON.stringify(split.adjustments || []))
     this.tipInput = split.tipInput
     this.tipType = split.tipType
     this.currencySymbol = split.currencySymbol || '$'
@@ -883,11 +883,19 @@ export const tipAmount = computed(() => {
   return Number(store.tipInput) || 0
 })
 
-export const totalAdjustments = computed(() => {
-  return store.adjustments.reduce((sum, adj) => {
+export function sumAdditiveAdjustments(adjustments: any[], itemsSubtotalVal = 0): number {
+  return (adjustments || []).reduce((sum: number, adj: any) => {
     if (adj.included) return sum
-    return sum + (Number(adj.value) || 0)
+    const val = Number(adj.value) || 0
+    if (adj.type === 'percent' || adj.type === 'percentage') {
+      return sum + (itemsSubtotalVal * (val / 100))
+    }
+    return sum + val
   }, 0)
+}
+
+export const totalAdjustments = computed(() => {
+  return sumAdditiveAdjustments(store.adjustments, itemsSubtotal.value)
 })
 
 export const totalBill = computed(() => {
@@ -1036,9 +1044,10 @@ export const shareTextSummary = computed(() => {
   text += `🧾 Subtotal: ${currency}${itemsSubtotal.value.toFixed(2)}\n`
   
   store.adjustments.forEach(adj => {
-    if (adj.value !== 0) {
+    const val = Number(adj.value) || 0
+    if (val !== 0) {
       const label = adj.included ? `${adj.name} (included)` : adj.name
-      text += `🏛️ ${label}: ${currency}${adj.value.toFixed(2)}\n`
+      text += `🏛️ ${label}: ${currency}${val.toFixed(2)}\n`
     }
   })
   
@@ -1057,15 +1066,7 @@ export function calculateSplitBreakdown(split: any) {
   const itemsSubtotalVal = activeItems.reduce((sum: number, item: any) => sum + (Number(item.price) || 0), 0)
   
   // 2. Calculate adjustments
-  const adjustments = split.adjustments || []
-  const totalAdjustmentsVal = adjustments.reduce((sum: number, adj: any) => {
-    if (adj.included) return sum
-    const val = Number(adj.value) || 0
-    if (adj.type === 'percent' || adj.type === 'percentage') {
-      return sum + (itemsSubtotalVal * (val / 100))
-    }
-    return sum + val
-  }, 0)
+  const totalAdjustmentsVal = sumAdditiveAdjustments(split.adjustments || [], itemsSubtotalVal)
 
   // 3. Calculate tip
   const tipInput = split.tipInput || 0

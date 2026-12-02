@@ -8,7 +8,7 @@
 | **Item**        | A specific purchased product or service line on the bill, defined by name, total price, and quantity. | Row, line, scan            |
 | **Participant** | A person designated to pay for a share of the bill.                        | Person, friend, user       |
 | **Adjustment**  | A global surcharge or discount (such as tax, tip, or service fee) applied to the bill. Additive adjustments affect the bill total and are split proportionally. | Tax, surcharge, fee        |
-| **Inclusive Adjustment** | An adjustment (such as tax-inclusive VAT or GST) already embedded in item prices, shown for receipt parity but excluded from the bill total and participant shares. | Informational tax, hidden VAT |
+| **Inclusive Adjustment** | An adjustment (such as tax-inclusive VAT or GST) already embedded in item prices, shown for Bill parity but excluded from the Bill total and Participant shares. | Informational tax, hidden VAT |
 
 ## Allocation & Quantity
 

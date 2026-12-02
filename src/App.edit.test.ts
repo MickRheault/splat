@@ -42,31 +42,28 @@ vi.mock('@capacitor/splash-screen', () => ({
   SplashScreen: { hide: vi.fn().mockResolvedValue(undefined) }
 }))
 
-vi.mock('./services/billing', () => ({
-  DEFAULT_FREE_SCANS_LIMIT: 12,
-  createDefaultUsage: () => ({
+vi.mock('./services/billing', () => {
+  const defaultUsage = {
     deviceId: 'test_device',
     freeScansRemaining: 12,
     freeScansLimit: 12,
     passType: null,
     passExpiresAt: null
-  }),
-  getDeviceId: vi.fn().mockResolvedValue('test_device'),
-  billingManager: {
-    init: vi.fn().mockResolvedValue(undefined),
-    getOfferings: vi.fn().mockResolvedValue([]),
-    fetchStatus: vi.fn().mockResolvedValue({
-      deviceId: 'test_device',
-      freeScansRemaining: 12,
-      freeScansLimit: 12,
-      passType: null,
-      passExpiresAt: null
-    }),
-    getSimulatedUsage: vi.fn().mockReturnValue(null),
-    purchase: vi.fn(),
-    restore: vi.fn()
   }
-}))
+  return {
+    DEFAULT_FREE_SCANS_LIMIT: 12,
+    createDefaultUsage: () => ({ ...defaultUsage }),
+    getDeviceId: vi.fn().mockResolvedValue('test_device'),
+    billingManager: {
+      init: vi.fn().mockResolvedValue(undefined),
+      getOfferings: vi.fn().mockResolvedValue([]),
+      fetchStatus: vi.fn().mockResolvedValue({ ...defaultUsage }),
+      getSimulatedUsage: vi.fn().mockReturnValue(null),
+      purchase: vi.fn(),
+      restore: vi.fn()
+    }
+  }
+})
 
 describe('Edit Screen Inclusive Adjustments UI (#74)', () => {
   beforeEach(() => {
@@ -89,32 +86,44 @@ describe('Edit Screen Inclusive Adjustments UI (#74)', () => {
       { id: 'i1', name: 'Tartiflette', price: 2750, quantity: 1, assignedTo: [] }
     ]
     store.adjustments = [
-      { id: 'a1', name: 'VAT', value: 179.91, included: true }
+      { id: 'a1', name: 'VAT', value: 179.91, included: true },
+      { id: 'a2', name: 'Service Charge', value: 100, included: false },
+      { id: 'a3', name: 'Cleared Line', value: null as any, included: false }
     ]
     store.tipInput = 0
     store.tipType = 'flat'
-    store.expectedTotal = 2750
+    store.expectedTotal = 2850
     await nextTick()
 
     const sticker = wrapper.find('.receipt-totals-sticker')
     expect(sticker.text()).toContain('VAT (INCL.):')
-    expect(sticker.text()).toContain('$2750.00')
+    expect(sticker.text()).toContain('SERVICE CHARGE:')
+    expect(sticker.text()).toContain('$2850.00')
     expect(sticker.find('.receipt-adj-included').exists()).toBe(true)
     expect(sticker.text()).not.toContain('The AI scan may have misread a number.')
 
-    const toggleBtn = wrapper.find('[data-testid="adj-included-toggle"]')
-    expect(toggleBtn.exists()).toBe(true)
-    expect(toggleBtn.text()).toContain('Incl.')
+    const toggleBtns = wrapper.findAll('[data-testid="adj-included-toggle"]')
+    expect(toggleBtns).toHaveLength(3)
+    expect(toggleBtns[0].text()).toContain('Incl.')
+    expect(toggleBtns[1].text()).toContain('+ Add')
 
-    await toggleBtn.trigger('click')
+    await toggleBtns[0].trigger('click')
 
     expect(store.adjustments[0].included).toBe(false)
-    expect(toggleBtn.text()).toContain('+ Add')
-    expect(sticker.text()).toContain('$2929.91')
+    expect(toggleBtns[0].text()).toContain('+ Add')
+    expect(sticker.text()).toContain('$3029.91')
     expect(sticker.text()).not.toContain('VAT (INCL.):')
     expect(sticker.text()).toContain(
       'The AI scan may have misread a number. Check item prices, fees/taxes, or rounding lines.'
     )
+
+    // Toggling back + Add -> Incl. restores matching total and clears warning banner
+    await toggleBtns[0].trigger('click')
+    expect(store.adjustments[0].included).toBe(true)
+    expect(toggleBtns[0].text()).toContain('Incl.')
+    expect(sticker.text()).toContain('VAT (INCL.):')
+    expect(sticker.text()).toContain('$2850.00')
+    expect(sticker.text()).not.toContain('The AI scan may have misread a number.')
 
     wrapper.unmount()
   })

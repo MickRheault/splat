@@ -673,6 +673,14 @@ input[type="text"]:focus, input[type="password"]:focus {
   max-width: calc(100% - 68px - 32px - 16px) !important; /* Locks width to remaining space */
 }
 
+.adjustment-row {
+  gap: 0 !important;
+}
+
+.adjustment-row > * + * {
+  margin-left: 6px !important;
+}
+
 .adjustment-row .item-name-input {
   max-width: none !important;
 }
