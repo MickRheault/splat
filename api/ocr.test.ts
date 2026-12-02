@@ -186,4 +186,38 @@ describe('OCR API Limit Enforcement', () => {
     expect(res.json).toHaveBeenCalledWith(fakeGeminiResponse);
     expect(mockIncr).toHaveBeenCalled();
   });
+
+  test('sends OCR prompt instructing inclusive tax flagging, omitting zero-value adjustments, and non-included total equation (#75)', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    mockGet.mockResolvedValue(null);
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [], adjustments: [], total: 0 }) }] } }]
+      })
+    } as any);
+    global.fetch = fetchMock;
+
+    const req = {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '127.0.0.1' },
+      body: { image: 'data:image/jpeg;base64,abc123', deviceId: 'test_dev' }
+    };
+    const res = {
+      setHeader: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn()
+    };
+
+    await handler(req, res);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const promptText: string = body.contents[0].parts[0].text;
+    expect(promptText).toContain('"included": true');
+    expect(promptText).toMatch(/omit|skip/i);
+    expect(promptText).toMatch(/0\.00/);
+    expect(promptText).toContain('sum(items price) + sum(non-included adjustments value) + tip = total');
+  });
 });

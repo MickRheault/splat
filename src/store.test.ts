@@ -1462,5 +1462,178 @@ describe('Splat Core Store & Math Logic', () => {
       expect(savedBill.adjustments[0].included).toBe(true) // Saved history entry not mutated in place
     })
   })
+
+  describe('OCR Inclusive Adjustment Parsing & Auto-Reconciliation (#75)', () => {
+    const mockOcrScan = async (payload: Record<string, unknown>) => {
+      vi.stubEnv('DEV', true)
+      vi.stubEnv('MODE', 'development')
+      store.reset()
+      store.apiKey = 'test-key'
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }]
+          }),
+          { status: 200 }
+        )
+      )
+      try {
+        await store.parseWithGemini('data:image/png;base64,abcdef')
+      } finally {
+        fetchSpy.mockRestore()
+        vi.unstubAllEnvs()
+      }
+    }
+
+    test('preserves included flag from OCR, drops zero-value scanned Adjustments, and keeps manual addAdjustment(0)', async () => {
+      await mockOcrScan({
+        restaurant: 'French Bistro',
+        total: 2750.00,
+        currencySymbol: '฿',
+        items: [
+          { name: 'Crème brulee', price: 400, quantity: 4 },
+          { name: 'Other items', price: 2350, quantity: 1 }
+        ],
+        adjustments: [
+          { name: 'Discount Details', value: 0.00 },
+          { name: 'VAT', value: 179.91, included: true }
+        ],
+        tip: 0
+      })
+
+      expect(store.adjustments).toHaveLength(1)
+      expect(store.adjustments[0]).toMatchObject({
+        name: 'VAT',
+        value: 179.91,
+        included: true
+      })
+      expect(totalAdjustments.value).toBe(0)
+      expect(totalBill.value).toBe(2750)
+
+      // Manual + Add Line still creates a 0.00 Adjustment row
+      store.addAdjustment('Service Charge', 0)
+      expect(store.adjustments).toHaveLength(2)
+      expect(store.adjustments[1]).toMatchObject({ name: 'Service Charge', value: 0 })
+    })
+
+    test('auto-marks omitted inclusive VAT on Thai 7% Bill and keeps Discount on mixed Bill', async () => {
+      // Case 1: Real 2,750.00 Bill when Gemini omits included: true
+      await mockOcrScan({
+        restaurant: 'French Bistro',
+        total: 2750.00,
+        items: [
+          { name: 'Crème brulee', price: 400, quantity: 4 },
+          { name: 'Other items', price: 2350, quantity: 1 }
+        ],
+        adjustments: [
+          { name: 'Discount Details', value: 0.00 },
+          { name: 'VAT', value: 179.91 }
+        ],
+        tip: 0
+      })
+
+      expect(store.adjustments).toHaveLength(1)
+      expect(store.adjustments[0]).toMatchObject({ name: 'VAT', value: 179.91, included: true })
+      expect(totalBill.value).toBe(2750)
+
+      // Case 2: Mixed Bill (additive Discount + inclusive VAT)
+      await mockOcrScan({
+        restaurant: 'Mixed Cafe',
+        total: 950.00,
+        items: [{ name: 'Dinner', price: 1000, quantity: 1 }],
+        adjustments: [
+          { name: 'Discount', value: -50.00 },
+          { name: 'VAT 7%', value: 62.15 }
+        ],
+        tip: 0
+      })
+
+      const discount = store.adjustments.find(a => a.name === 'Discount')
+      const vat = store.adjustments.find(a => a.name === 'VAT 7%')
+      expect(discount?.included).toBe(false)
+      expect(vat?.included).toBe(true)
+      expect(totalBill.value).toBe(950)
+    })
+
+    test('auto-marks multiple included VAT rates (e.g. TVA 10% + TVA 20%) and never auto-marks non-tax Adjustments', async () => {
+      // Multi-rate included VAT Bill
+      await mockOcrScan({
+        restaurant: 'Bistrot Paris',
+        total: 100.00,
+        items: [
+          { name: 'Food', price: 70, quantity: 1 },
+          { name: 'Wine', price: 30, quantity: 1 }
+        ],
+        adjustments: [
+          { name: 'TVA 10%', value: 6.36 },
+          { name: 'TVA 20%', value: 5.00 }
+        ],
+        tip: 0
+      })
+
+      expect(store.adjustments.every(a => a.included === true)).toBe(true)
+      expect(totalBill.value).toBe(100)
+
+      // Non-tax safety guard: Service Charge must NOT be silently marked included
+      await mockOcrScan({
+        restaurant: 'Misread Item Cafe',
+        total: 1000.00,
+        items: [{ name: 'Misread Dish', price: 1000, quantity: 1 }],
+        adjustments: [{ name: 'Service Charge', value: 100.00 }],
+        tip: 0
+      })
+
+      expect(store.adjustments[0].included).toBe(false)
+      expect(totalBill.value).toBe(1100)
+    })
+
+    test('flips erroneously included tax Adjustments back to additive on tax-exclusive Bills and reconciles combined sign-flip + inclusive VAT', async () => {
+      // Reverse check: single over-marked Sales Tax on US tax-exclusive Bill
+      await mockOcrScan({
+        restaurant: 'US Diner',
+        total: 108.00,
+        items: [{ name: 'Steak', price: 100, quantity: 1 }],
+        adjustments: [{ name: 'Sales Tax', value: 8.00, included: true }],
+        tip: 0
+      })
+
+      expect(store.adjustments[0]).toMatchObject({ name: 'Sales Tax', value: 8.00, included: false })
+      expect(totalBill.value).toBe(108)
+
+      // Reverse check: multiple over-marked taxes (GST + PST)
+      await mockOcrScan({
+        restaurant: 'Vancouver Bistro',
+        total: 112.00,
+        items: [{ name: 'Salmon', price: 100, quantity: 1 }],
+        adjustments: [
+          { name: 'GST 5%', value: 5.00, included: true },
+          { name: 'PST 7%', value: 7.00, included: true }
+        ],
+        tip: 0
+      })
+
+      expect(store.adjustments.every(a => a.included === false)).toBe(true)
+      expect(totalBill.value).toBe(112)
+
+      // Combined: wrong-sign Discount (+50 instead of -50) + omitted inclusive VAT (62.15)
+      await mockOcrScan({
+        restaurant: 'Bangkok Cafe',
+        total: 950.00,
+        items: [{ name: 'Set Menu', price: 1000, quantity: 1 }],
+        adjustments: [
+          { name: 'Discount', value: 50.00 },
+          { name: 'VAT 7%', value: 62.15 }
+        ],
+        tip: 0
+      })
+
+      const discount = store.adjustments.find(a => a.name === 'Discount')
+      const vat = store.adjustments.find(a => a.name === 'VAT 7%')
+      expect(discount).toMatchObject({ value: -50, included: false })
+      expect(vat).toMatchObject({ value: 62.15, included: true })
+      expect(totalBill.value).toBe(950)
+    })
+  })
 })
 
