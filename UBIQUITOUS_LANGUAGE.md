@@ -18,6 +18,12 @@
 | **Allocation**        | The assignment of specific quantities/shares of an item to a participant.  | Assignment, share          |
 | **Assigned Quantity** | The specific integer count of an item's units assigned to one participant.  | Portion, count             |
 
+## Diagnostics & Quality
+
+| Term                  | Definition                                                                  | Aliases to avoid           |
+| --------------------- | --------------------------------------------------------------------------- | -------------------------- |
+| **Scan Issue Report** | A voluntary diagnostic submission triggered from an OCR scan failure or a Bill total mismatch, containing stripped Bill diagnostics and an optional opt-in Bill photo. | Bug ticket, feedback, error log |
+
 ## Relationships
 
 - A **Bill** has one or more **Items**, one or more **Participants**, and zero or more **Adjustments**.

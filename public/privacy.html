@@ -90,8 +90,9 @@
       <h2>1. Information We Collect</h2>
       <p>Splat is designed with privacy and zero friction in mind. We do not require you to create an account, sign in, or provide personal credentials (such as your name, password, or credit card details) to use the App.</p>
       <ul>
-        <li><strong>Camera & Receipt Photos:</strong> When you snap a receipt photo or upload an image from your device gallery, the photo is transmitted securely via HTTPS to our backend service solely to perform Artificial Intelligence Optical Character Recognition (AI OCR) to extract receipt items and prices. Receipt images are processed in memory and are <strong>NEVER stored permanently</strong> on cloud servers, nor are they used for advertising or model training.</li>
-        <li><strong>Device Identifiers & IP Address:</strong> We collect an anonymous Device ID and IP address strictly to enforce free scan quotas, prevent automated abuse, and verify active in-app purchase subscriptions.</li>
+        <li><strong>Camera & Receipt Photos:</strong> When you snap a receipt photo or upload an image from your device gallery, the photo is transmitted securely via HTTPS to our backend service solely to perform Artificial Intelligence Optical Character Recognition (AI OCR) to extract receipt items and prices. Receipt images are processed in memory and are <strong>NEVER stored permanently</strong> on cloud servers, nor are they used for advertising or model training (except when you explicitly opt in to attach a photo to a voluntary Scan Issue Report, as described below).</li>
+        <li><strong>Voluntary Scan Issue Reports:</strong> If a scan fails or produces a bill total mismatch and you voluntarily choose to submit a <strong>Scan Issue Report</strong>, Splat sends stripped bill diagnostics (category, currency symbol, parsed items, adjustments, tip settings, computed/expected totals, app version, platform, and any optional note you type) to the developer's private triage channel solely to debug and improve OCR accuracy. Participant names, allocations, raw device IDs, and IP addresses are never included in the forwarded report. Attaching a compressed copy of the scanned bill photo is strictly opt-in (unchecked by default); if you choose to attach it, the photo is used solely to debug the reported OCR issue and is deleted once the issue is resolved.</li>
+        <li><strong>Device Identifiers & IP Address:</strong> We collect an anonymous Device ID and IP address strictly to enforce free scan quotas, prevent automated abuse (including rate-limiting Scan Issue Reports), and verify active in-app purchase subscriptions.</li>
         <li><strong>Local Bill & History Data:</strong> Your split bills, participant names, allocations, and saved receipt thumbnails are stored locally on your device's storage. They are not uploaded to central user databases.</li>
       </ul>
 
@@ -102,6 +103,7 @@
         <li>To calculate itemized totals, adjustments, and tips accurately for participants.</li>
         <li>To enforce free monthly scan limits and rate limits.</li>
         <li>To process and restore in-app purchases (Trip Pass and Yearly Pro Subscriptions) via Google Play Billing and Apple App Store.</li>
+        <li>To investigate and fix OCR parsing or scan issues when you voluntarily submit a Scan Issue Report.</li>
       </ul>
 
       <h2>3. Third-Party Service Providers</h2>
@@ -111,11 +113,12 @@
         <li><strong>RevenueCat:</strong> Used to validate and manage in-app purchases and subscriptions securely without storing sensitive financial data.</li>
         <li><strong>Vercel & Upstash Redis:</strong> Used for secure cloud hosting, API serverless processing, and quota rate limiting.</li>
         <li><strong>Capgo:</strong> Used for over-the-air app updates.</li>
+        <li><strong>Telegram:</strong> Used solely to deliver voluntarily submitted Scan Issue Reports (stripped bill diagnostics and optional opt-in bill photos) to the developer's private triage channel for debugging OCR issues.</li>
       </ul>
 
       <h2>4. Data Retention & Security</h2>
       <p>
-        All data in transit is encrypted using standard Transport Layer Security (TLS/HTTPS). Receipt photos processed for OCR are discarded immediately after processing. Split history stored locally on your phone can be cleared at any time directly inside the App.
+        All data in transit is encrypted using standard Transport Layer Security (TLS/HTTPS). Receipt photos processed for OCR are discarded immediately after processing. If you voluntarily submit a Scan Issue Report and explicitly opt in to attach the bill photo, that photo is used solely to investigate the OCR issue and is deleted once the issue is resolved. Split history stored locally on your phone can be cleared at any time directly inside the App.
       </p>
 
       <h2 id="data-deletion">5. User Data Deletion & Rights</h2>
@@ -135,7 +138,8 @@
 
       <h3>Data Retention & Deletion Timeframes:</h3>
       <ul>
-        <li><strong>Receipt Photos:</strong> Processed temporarily in memory for AI OCR and <strong>deleted immediately</strong> after processing (within seconds). Photos are never saved on remote servers.</li>
+        <li><strong>Receipt Photos (OCR):</strong> Processed temporarily in memory for AI OCR and <strong>deleted immediately</strong> after processing (within seconds). Photos are never saved on remote servers.</li>
+        <li><strong>Voluntary Scan Issue Reports &amp; Opt-In Bill Photos:</strong> Stripped bill diagnostics (without participant names or allocations) and any bill photo you explicitly opt in to attach are used solely to debug the reported OCR issue; attached photos are <strong>deleted once the issue is resolved</strong>.</li>
         <li><strong>Local App Data:</strong> Deleted <strong>instantly</strong> when you tap "Clear" in the App or uninstall Splat.</li>
         <li><strong>Server Quota Logs:</strong> Deleted permanently within <strong>30 days</strong> of receiving a verified email request.</li>
       </ul>
