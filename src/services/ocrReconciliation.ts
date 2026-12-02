@@ -9,7 +9,7 @@ const MAX_SUBSET_CANDIDATES = 10
 
 const toCents = (value: number): number => Math.round(value * 100)
 
-export const isTaxAdjustmentName = (name: string): boolean => {
+const isTaxAdjustmentName = (name: string): boolean => {
   const normalized = name || ''
   if (NON_TAX_OVERRIDE_REGEX.test(normalized)) return false
   return TAX_ADJUSTMENT_REGEX.test(normalized)

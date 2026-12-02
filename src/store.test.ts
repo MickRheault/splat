@@ -1673,7 +1673,7 @@ describe('Splat Core Store & Math Logic', () => {
       expect(store.adjustments[0].included).toBe(false)
       expect(totalBill.value).toBe(110)
 
-      // Negative Pre-tax Discount or Tax Refund must never be auto-marked included: true
+      // Negative or override-labeled Adjustments (Pre-tax Discount / Tax Credit) must never be auto-marked included: true
       await mockOcrScan({
         restaurant: 'Refund Cafe',
         total: 100.00,
@@ -1682,6 +1682,16 @@ describe('Splat Core Store & Math Logic', () => {
         tip: 0
       })
       expect(store.adjustments[0].included).toBe(false)
+
+      await mockOcrScan({
+        restaurant: 'Credit Cafe',
+        total: 100.00,
+        items: [{ name: 'Meal', price: 100, quantity: 1 }],
+        adjustments: [{ name: 'Tax Credit', value: 5.00 }],
+        tip: 0
+      })
+      expect(store.adjustments[0].included).toBe(false)
+      expect(totalBill.value).toBe(105)
     })
   })
 })
