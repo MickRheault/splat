@@ -50,6 +50,7 @@ interface ValidatedReport {
   image?: ParsedImage;
 }
 
+const MAX_DEVICE_ID_LENGTH = 128;
 const MAX_NOTE_LENGTH = 500;
 const MAX_ITEMS = 100;
 const MAX_ADJUSTMENTS = 30;
@@ -62,11 +63,11 @@ const TELEGRAM_TIMEOUT_MS = 15000;
 const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;
 const TELEGRAM_MAX_CAPTION_LENGTH = 1024;
 
-const ALLOWED_MIMES: Record<AllowedMime, string> = {
-  'image/jpeg': 'bill.jpg',
-  'image/png': 'bill.png',
-  'image/webp': 'bill.webp',
-};
+const ALLOWED_MIMES = new Map<AllowedMime, string>([
+  ['image/jpeg', 'bill.jpg'],
+  ['image/png', 'bill.png'],
+  ['image/webp', 'bill.webp'],
+]);
 
 const UNAVAILABLE_ERROR = {
   error: 'REPORT_UNAVAILABLE',
@@ -157,7 +158,7 @@ function parseImage(rawImage: unknown): { image?: ParsedImage; status?: number; 
   }
 
   const mime = match[1] as AllowedMime;
-  const filename = ALLOWED_MIMES[mime];
+  const filename = ALLOWED_MIMES.get(mime);
   if (!filename) {
     return {
       status: 400,
@@ -198,6 +199,9 @@ function validateBody(rawBody: unknown): { report?: ValidatedReport; status?: nu
     return { status: 400, errorBody: { error: 'Missing or invalid deviceId' } };
   }
   const deviceId = body.deviceId.trim();
+  if (deviceId.length > MAX_DEVICE_ID_LENGTH) {
+    return { status: 400, errorBody: { error: 'Missing or invalid deviceId' } };
+  }
 
   if (body.trigger !== 'ocr_error' && body.trigger !== 'total_mismatch') {
     return { status: 400, errorBody: { error: 'Invalid trigger' } };
@@ -219,7 +223,7 @@ function validateBody(rawBody: unknown): { report?: ValidatedReport; status?: nu
   }
 
   let ocrError: string | undefined;
-  if (body.ocrError !== undefined && body.ocrError !== null) {
+  if (trigger === 'ocr_error' && body.ocrError !== undefined && body.ocrError !== null) {
     if (typeof body.ocrError !== 'string') {
       return { status: 400, errorBody: { error: 'Invalid ocrError' } };
     }
@@ -230,7 +234,7 @@ function validateBody(rawBody: unknown): { report?: ValidatedReport; status?: nu
   }
 
   let billDiagnostics: BillDiagnostics | undefined;
-  if (body.billDiagnostics !== undefined && body.billDiagnostics !== null) {
+  if (trigger === 'total_mismatch' && body.billDiagnostics !== undefined && body.billDiagnostics !== null) {
     if (typeof body.billDiagnostics !== 'object' || Array.isArray(body.billDiagnostics)) {
       return { status: 400, errorBody: { error: 'Invalid billDiagnostics' } };
     }
@@ -329,7 +333,7 @@ function buildSummaryLines(report: ValidatedReport, maxNoteChars: number, maxErr
     lines.push(`<b>OCR Error:</b> ${truncateEscaped(escapeHtml(report.ocrError), maxErrorChars)}`);
   }
 
-  if (report.billDiagnostics) {
+  if (report.trigger === 'total_mismatch' && report.billDiagnostics) {
     const diag = report.billDiagnostics;
     const cur = escapeHtml(diag.currencySymbol);
     lines.push(
@@ -420,6 +424,32 @@ async function sendTelegramPhoto(
   return typeof json?.result?.message_id === 'number' ? json.result.message_id : undefined;
 }
 
+async function consumeRateLimit(
+  kv: ReturnType<typeof getBillingRedis>,
+  key: string,
+  limit: number,
+  ttlSeconds: number,
+): Promise<{ allowed: boolean; incremented: boolean }> {
+  const newCount = await kv.incr(key);
+  await kv.expire(key, ttlSeconds, 'NX');
+  if (newCount > limit) {
+    return { allowed: false, incremented: true };
+  }
+  return { allowed: true, incremented: true };
+}
+
+async function releaseRateLimit(
+  kv: ReturnType<typeof getBillingRedis>,
+  key: string | null,
+): Promise<void> {
+  if (!key) return;
+  try {
+    await kv.decr(key);
+  } catch {
+    // Best-effort rollback only; never mask the primary response.
+  }
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -448,59 +478,59 @@ export default async function handler(req: any, res: any) {
   }
 
   const report = validation.report;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!botToken || !chatId) {
+    res.status(503).json(UNAVAILABLE_ERROR);
+    return;
+  }
+
+  let kv: ReturnType<typeof getBillingRedis>;
+  try {
+    kv = getBillingRedis();
+  } catch {
+    res.status(503).json(UNAVAILABLE_ERROR);
+    return;
+  }
+
+  let consumedDevKey: string | null = null;
+  let consumedIpKey: string | null = null;
 
   try {
-    const kv = getBillingRedis();
-
     const devKey = billingKey(`reportbug:dev:${report.deviceId}`);
-    const devCount = (await kv.get<number>(devKey)) || 0;
-    if (devCount >= DEVICE_HOURLY_LIMIT) {
+    const devLimit = await consumeRateLimit(kv, devKey, DEVICE_HOURLY_LIMIT, DEVICE_TTL_SECONDS);
+    if (!devLimit.allowed) {
       res.status(429).json({
         error: 'RATE_LIMIT_EXCEEDED',
         message: 'Too many issue reports sent recently. Please try again in an hour.',
       });
       return;
     }
+    consumedDevKey = devKey;
 
     const ip = extractClientIp(req.headers);
     const today = new Date().toISOString().slice(0, 10);
     const ipKey = ip !== 'unknown' ? billingKey(`reportbug:ip:${ip}:${today}`) : null;
     if (ipKey) {
-      const ipCount = (await kv.get<number>(ipKey)) || 0;
-      if (ipCount >= IP_DAILY_LIMIT) {
+      const ipLimit = await consumeRateLimit(kv, ipKey, IP_DAILY_LIMIT, IP_TTL_SECONDS);
+      if (!ipLimit.allowed) {
+        await releaseRateLimit(kv, consumedDevKey);
+        consumedDevKey = null;
         res.status(429).json({
           error: 'RATE_LIMIT_EXCEEDED',
           message: 'Daily report limit reached for this network. Please try again tomorrow.',
         });
         return;
       }
-    }
-
-    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-    const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-    if (!botToken || !chatId) {
-      res.status(503).json(UNAVAILABLE_ERROR);
-      return;
-    }
-
-    const newDevCount = await kv.incr(devKey);
-    if (newDevCount === 1 || typeof newDevCount !== 'number') {
-      await kv.expire(devKey, DEVICE_TTL_SECONDS);
-    }
-
-    if (ipKey) {
-      const newIpCount = await kv.incr(ipKey);
-      if (newIpCount === 1 || typeof newIpCount !== 'number') {
-        await kv.expire(ipKey, IP_TTL_SECONDS);
-      }
+      consumedIpKey = ipKey;
     }
 
     if (report.image) {
-      const captionLines = buildSummaryLines(report, 400, 400);
+      const captionLines = buildSummaryLines(report, MAX_NOTE_LENGTH, 400);
       const caption = joinLinesWithinLimit(captionLines, TELEGRAM_MAX_CAPTION_LENGTH);
       const messageId = await sendTelegramPhoto(botToken, chatId, report.image, caption);
 
-      if (report.billDiagnostics) {
+      if (report.trigger === 'total_mismatch' && report.billDiagnostics) {
         const breakdownLines = [
           '<b>Bill Breakdown</b>',
           ...buildBreakdownLines(report.billDiagnostics),
@@ -510,7 +540,7 @@ export default async function handler(req: any, res: any) {
       }
     } else {
       const lines = buildSummaryLines(report, 1000, 1000);
-      if (report.billDiagnostics) {
+      if (report.trigger === 'total_mismatch' && report.billDiagnostics) {
         lines.push(...buildBreakdownLines(report.billDiagnostics));
       }
       const text = joinLinesWithinLimit(lines, TELEGRAM_MAX_MESSAGE_LENGTH);
@@ -519,6 +549,8 @@ export default async function handler(req: any, res: any) {
 
     res.status(200).json({ ok: true });
   } catch {
+    await releaseRateLimit(kv, consumedDevKey);
+    await releaseRateLimit(kv, consumedIpKey);
     res.status(503).json(UNAVAILABLE_ERROR);
   }
 }

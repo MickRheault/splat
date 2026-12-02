@@ -134,7 +134,7 @@ describe('Scan Issue Reporting UI Entry Points & Modal', () => {
       wrapper.unmount()
       wrapper = null
     }
-    fetchSpy.mockRestore()
+    vi.restoreAllMocks()
     store.reset()
   })
 

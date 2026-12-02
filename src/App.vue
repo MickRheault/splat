@@ -1303,9 +1303,11 @@ const reportWebsite = ref('')
 const isSubmittingReport = ref(false)
 const reportError = ref<string | null>(null)
 
-const hasReportableReceiptPhoto = computed(() =>
+const hasReportableBillPhoto = computed(() =>
   Boolean(store.receiptImage && store.receiptImage.startsWith('data:image/'))
 )
+const reportButtonLabel = computed(() => (store.scanIssueReported ? 'Reported ✓' : 'Report Issue'))
+const reportButtonIcon = computed(() => (store.scanIssueReported ? 'pi pi-check' : 'pi pi-flag'))
 
 const openScanIssueReportModal = (trigger: ScanIssueTrigger) => {
   if (store.scanIssueReported) return
@@ -1552,8 +1554,8 @@ const selectAllText = (event: Event) => {
         </div>
         <div v-if="canReportOcrError(store.ocrError)" class="flex justify-end mt-2">
           <Button
-            :label="store.scanIssueReported ? 'Reported ✓' : 'Report Issue'"
-            :icon="store.scanIssueReported ? 'pi pi-check' : 'pi pi-flag'"
+            :label="reportButtonLabel"
+            :icon="reportButtonIcon"
             class="p-button-outlined p-button-sm text-xs py-1 px-2.5"
             :class="store.scanIssueReported ? 'p-button-secondary' : 'p-button-danger'"
             :disabled="store.scanIssueReported"
@@ -1992,8 +1994,8 @@ const selectAllText = (event: Event) => {
                 Scanned items don't match receipt total. Check item prices or rounding lines.
               </div>
               <Button
-                :label="store.scanIssueReported ? 'Reported ✓' : 'Report Issue'"
-                :icon="store.scanIssueReported ? 'pi pi-check' : 'pi pi-flag'"
+                :label="reportButtonLabel"
+                :icon="reportButtonIcon"
                 class="p-button-outlined p-button-sm text-[11px] py-1 px-2 shrink-0"
                 :class="store.scanIssueReported ? 'p-button-secondary' : 'text-amber-300 border-amber-500/50'"
                 :disabled="store.scanIssueReported"
@@ -3256,7 +3258,7 @@ const selectAllText = (event: Event) => {
   >
     <div class="flex flex-col gap-3">
       <p class="text-xs text-secondary leading-relaxed">
-        Send diagnostic details to help improve receipt scanning. Participant names and Allocations are never sent.
+        Send diagnostic details to help improve Bill scanning. Participant names and Allocations are never sent.
       </p>
 
       <!-- Hidden honeypot field -->
@@ -3281,7 +3283,7 @@ const selectAllText = (event: Event) => {
           v-model="reportNote"
           rows="3"
           maxlength="500"
-          placeholder="Optional: what was misread? (e.g. missed an item or tax)"
+          placeholder="Optional: what was misread? (e.g. missed an Item or Adjustment)"
           class="w-full p-2.5 text-xs rounded-lg border-2 border-slate-700 bg-slate-950/70 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-primary resize-none"
           :disabled="isSubmittingReport"
         ></textarea>
@@ -3289,7 +3291,7 @@ const selectAllText = (event: Event) => {
 
       <!-- Opt-in Bill Photo Checkbox (unchecked by default) -->
       <label
-        v-if="hasReportableReceiptPhoto"
+        v-if="hasReportableBillPhoto"
         class="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-800 bg-slate-950/40 cursor-pointer"
       >
         <input

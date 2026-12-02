@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { data, mockGet, mockIncr, mockExpire } = vi.hoisted(() => ({
+const { data, mockGet, mockIncr, mockDecr, mockExpire } = vi.hoisted(() => ({
   data: new Map<string, number>(),
   mockGet: vi.fn(),
   mockIncr: vi.fn(),
+  mockDecr: vi.fn(),
   mockExpire: vi.fn(),
 }));
 
@@ -11,6 +12,7 @@ vi.mock('@upstash/redis', () => ({
   Redis: class {
     get = mockGet;
     incr = mockIncr;
+    decr = mockDecr;
     expire = mockExpire;
   },
 }));
@@ -79,6 +81,11 @@ describe('POST /api/report-bug', () => {
     mockGet.mockImplementation(async (key: string) => data.get(key) ?? null);
     mockIncr.mockImplementation(async (key: string) => {
       const next = (data.get(key) ?? 0) + 1;
+      data.set(key, next);
+      return next;
+    });
+    mockDecr.mockImplementation(async (key: string) => {
+      const next = Math.max(0, (data.get(key) ?? 0) - 1);
       data.set(key, next);
       return next;
     });
@@ -356,7 +363,7 @@ describe('POST /api/report-bug', () => {
         expect(res.status).toHaveBeenCalledWith(200);
       }
 
-      expect(mockExpire).toHaveBeenCalledWith('reportbug:dev:dev_secret_12345', 3600);
+      expect(mockExpire).toHaveBeenCalledWith('reportbug:dev:dev_secret_12345', 3600, 'NX');
 
       const fourthRes = createRes();
       await handler(
@@ -430,7 +437,7 @@ describe('POST /api/report-bug', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(mockExpire).toHaveBeenCalledWith('reportbug:ip:192.0.2.55:2026-12-02', 86400);
+      expect(mockExpire).toHaveBeenCalledWith('reportbug:ip:192.0.2.55:2026-12-02', 86400, 'NX');
     });
   });
 
@@ -452,7 +459,7 @@ describe('POST /api/report-bug', () => {
     });
 
     test('returns 503 when Upstash Redis throws', async () => {
-      mockGet.mockRejectedValue(new Error('Redis connection refused'));
+      mockIncr.mockRejectedValue(new Error('Redis connection refused'));
       const fetchSpy = vi.fn();
       vi.stubGlobal('fetch', fetchSpy);
       const res = createRes();
@@ -837,6 +844,141 @@ describe('POST /api/report-bug', () => {
       expect(res.status).toHaveBeenCalledWith(200);
       expect(mockIncr).toHaveBeenCalledWith('billing-test:qa:reportbug:dev:dev_secret_12345');
       expect(mockIncr).toHaveBeenCalledWith('billing-test:qa:reportbug:ip:192.0.2.88:2026-12-02');
+    });
+
+    test('rejects prototype-property MIME names such as toString and constructor with 400', async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+
+      for (const badMime of ['toString', 'constructor', '__proto__', 'valueOf']) {
+        const res = createRes();
+        await handler(
+          {
+            method: 'POST',
+            headers: {},
+            body: { ...baseOcrErrorBody(), image: makeDataUrl(badMime, 32) },
+          },
+          res,
+        );
+        expect(res.status).toHaveBeenCalledWith(400);
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    test('rejects oversized deviceId (> 128 chars) with 400', async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+      const res = createRes();
+
+      await handler(
+        {
+          method: 'POST',
+          headers: {},
+          body: { ...baseOcrErrorBody(), deviceId: 'd'.repeat(129) },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mockIncr).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    test('blocks concurrent burst past 3 reports/hour atomically without TOCTOU bypass', async () => {
+      const fetchSpy = vi.fn().mockImplementation(async () =>
+        new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 }),
+      );
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, i) => {
+          const res = createRes();
+          return handler(
+            {
+              method: 'POST',
+              headers: { 'x-forwarded-for': `198.51.100.${i + 1}` },
+              body: baseOcrErrorBody(),
+            },
+            res,
+          ).then(() => res.status.mock.calls[0]?.[0]);
+        }),
+      );
+
+      expect(results.filter((s) => s === 200)).toHaveLength(3);
+      expect(results.filter((s) => s === 429)).toHaveLength(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    });
+
+    test('does not burn Redis rate-limit quota when Telegram env vars are missing or Telegram returns 503', async () => {
+      vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+      const missingRes = createRes();
+      await handler({ method: 'POST', headers: { 'x-real-ip': '192.0.2.99' }, body: baseOcrErrorBody() }, missingRes);
+      expect(missingRes.status).toHaveBeenCalledWith(503);
+      expect(mockIncr).not.toHaveBeenCalled();
+
+      vi.stubEnv('TELEGRAM_BOT_TOKEN', '123456:TEST_BOT_TOKEN');
+      const fetchSpy = vi.fn().mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }));
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const failedRes = createRes();
+      await handler({ method: 'POST', headers: { 'x-real-ip': '192.0.2.99' }, body: baseOcrErrorBody() }, failedRes);
+      expect(failedRes.status).toHaveBeenCalledWith(503);
+      expect(data.get('reportbug:dev:dev_secret_12345')).toBe(0);
+      expect(data.get('reportbug:ip:192.0.2.99:2026-12-02')).toBe(0);
+    });
+
+    test('preserves valid 450-char user note in full inside photo caption', async () => {
+      const fetchSpy = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ ok: true, result: { message_id: 952 } }), { status: 200 }),
+      );
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const note450 = 'A'.repeat(450);
+      const res = createRes();
+      await handler(
+        {
+          method: 'POST',
+          headers: {},
+          body: {
+            ...baseOcrErrorBody(),
+            note: note450,
+            image: makeDataUrl('image/jpeg', 256),
+          },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const caption = (fetchSpy.mock.calls[0]![1].body as FormData).get('caption') as string;
+      expect(caption).toContain(note450);
+      expect(caption.length).toBeLessThanOrEqual(1024);
+    });
+
+    test('ignores billDiagnostics on ocr_error trigger and sends no threaded breakdown reply', async () => {
+      const fetchSpy = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ ok: true, result: { message_id: 953 } }), { status: 200 }),
+      );
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const res = createRes();
+      await handler(
+        {
+          method: 'POST',
+          headers: {},
+          body: {
+            ...baseOcrErrorBody(),
+            billDiagnostics: baseTotalMismatchBody().billDiagnostics,
+            image: makeDataUrl('image/jpeg', 128),
+          },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const caption = (fetchSpy.mock.calls[0]![1].body as FormData).get('caption') as string;
+      expect(caption).not.toContain('Pad Thai');
+      expect(caption).not.toContain('Category:');
     });
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach, vi } from 'vitest'
+import { describe, expect, test, beforeEach, afterEach, vi } from 'vitest'
 
 let isNativeVal = false
 
@@ -1332,6 +1332,11 @@ describe('Splat Core Store & Math Logic', () => {
   })
 
   describe('Scan Issue Report Submission Seam', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
     describe('canReportOcrError eligibility helper', () => {
       test('returns false for null, empty, or whitespace OCR errors', () => {
         expect(canReportOcrError(null)).toBe(false)
