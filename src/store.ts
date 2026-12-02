@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core'
 import { Preferences } from '@capacitor/preferences'
 import { billingManager, getDeviceId, createDefaultUsage, DEFAULT_FREE_SCANS_LIMIT } from './services/billing'
 import { API_BASE_URL } from './config'
+import pkg from '../package.json'
 
 export { getDeviceId }
 
@@ -30,7 +31,7 @@ export const removeStorageItem = async (key: string): Promise<void> => {
   }
 }
 
-export const compressAndResizeImage = (dataUrl: string, maxDim = 800): Promise<string> => {
+export const compressAndResizeImage = (dataUrl: string, maxDim = 800, quality = 0.7): Promise<string> => {
   return new Promise((resolve) => {
     // If it's a demo image or not a base64 data url, or in test environment, return as is
     if (
@@ -70,7 +71,7 @@ export const compressAndResizeImage = (dataUrl: string, maxDim = 800): Promise<s
           
           ctx.drawImage(img, 0, 0, width, height)
           // Export as compressed JPEG
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.7)
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', quality)
           resolve(compressedDataUrl)
         } catch (e) {
           console.warn('Canvas compression failed', e)
@@ -110,6 +111,50 @@ export interface Adjustment {
   name: string
   value: number
   included?: boolean
+}
+
+export type ScanIssueTrigger = 'ocr_error' | 'total_mismatch'
+
+export interface ScanIssueReportOptions {
+  trigger: ScanIssueTrigger
+  note?: string
+  includePhoto?: boolean
+  appVersion?: string
+  website?: string
+}
+
+export interface ScanIssueReportResult {
+  ok: boolean
+  error?: string
+}
+
+const MAX_REPORT_NOTE_LENGTH = 500
+const MAX_REPORT_IMAGE_BYTES = 340 * 1024 // Stay safely under the 350 KB server limit
+
+const NON_REPORTABLE_OCR_ERROR_PATTERNS = [
+  /scan limit reached/i,
+  /limit_exceeded/i,
+  /free scans/i,
+  /fair use limit/i,
+  /rate limit reached/i,
+  /rate_limit_exceeded/i,
+]
+
+/**
+ * Determines whether an OCR error is eligible for a Scan Issue Report.
+ * Excludes expected quota/paywall blocks and per-minute rate limits.
+ */
+export function canReportOcrError(ocrError: string | null): boolean {
+  if (!ocrError || !ocrError.trim()) return false
+  return !NON_REPORTABLE_OCR_ERROR_PATTERNS.some(pattern => pattern.test(ocrError))
+}
+
+const estimateDataUrlBytes = (dataUrl: string): number => {
+  const commaIdx = dataUrl.indexOf(',')
+  if (commaIdx === -1) return 0
+  const base64 = dataUrl.slice(commaIdx + 1)
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+  return Math.floor((base64.length * 3) / 4) - padding
 }
 
 // Mock receipt templates for testing
@@ -166,6 +211,7 @@ export const store = reactive({
   pendingScanImage: null as string | null,
   pendingScanTimestamp: null as number | null,
   ocrError: null as string | null,
+  scanIssueReported: false,
   showPaywall: false,
   usageInfo: createDefaultUsage() as any,
   simulatedUsage: null as any,
@@ -183,6 +229,7 @@ export const store = reactive({
     this.tipType = 'percentage'
     this.expectedTotal = null
     this.ocrError = null
+    this.scanIssueReported = false
     this.showPaywall = false
     this.category = 'food_drink'
     this.currencySymbol = '$'
@@ -321,6 +368,8 @@ export const store = reactive({
       this.ocrError = 'Scan limit reached. Upgrade to continue!'
       return
     }
+
+    this.scanIssueReported = false
 
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 45000)
@@ -867,6 +916,114 @@ Return format must be EXACTLY this JSON structure:
     this.step = 'share'
     this.isModified = false
     await this.saveToLocalStorage(false)
+  },
+
+  /**
+   * Submits a Scan Issue Report to the serverless backend with stripped Bill diagnostics
+   * (excluding Participants, Allocations, and Bill name) and an optional opt-in Bill photo.
+   */
+  async submitScanIssueReport(options: ScanIssueReportOptions): Promise<ScanIssueReportResult> {
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 20000)
+
+    try {
+      const apiBase = Capacitor.isNativePlatform() ? API_BASE_URL : ''
+      const deviceId = await getDeviceId()
+      const rawPlatform = Capacitor.getPlatform()
+      const platform: 'web' | 'ios' | 'android' =
+        rawPlatform === 'ios' || rawPlatform === 'android' ? rawPlatform : 'web'
+
+      const payload: Record<string, unknown> = {
+        deviceId,
+        trigger: options.trigger,
+        appVersion: options.appVersion || pkg.version || '0.0.0',
+        platform,
+        website: options.website ?? '',
+      }
+
+      if (typeof options.note === 'string') {
+        const trimmedNote = options.note.trim().slice(0, MAX_REPORT_NOTE_LENGTH)
+        if (trimmedNote.length > 0) {
+          payload.note = trimmedNote
+        }
+      }
+
+      if (options.trigger === 'ocr_error') {
+        payload.ocrError = this.ocrError || ''
+      } else if (options.trigger === 'total_mismatch') {
+        const computedTipAmount = Math.round(tipAmount.value * 100) / 100
+        const computedTotal = Math.round(totalBill.value * 100) / 100
+        const expectedTotal =
+          this.expectedTotal !== null ? Math.round(Number(this.expectedTotal) * 100) / 100 : 0
+        const diff = Math.round((computedTotal - expectedTotal) * 100) / 100
+
+        // Strictly structural Bill diagnostics: no Participants, Allocations, IDs, or Bill name
+        payload.billDiagnostics = {
+          category: this.category,
+          currencySymbol: this.currencySymbol,
+          items: this.items.map(item => ({
+            name: item.name,
+            price: Number(item.price) || 0,
+            quantity: Number(item.quantity) || 1,
+          })),
+          adjustments: this.adjustments.map(adj => ({
+            name: adj.name,
+            value: Number(adj.value) || 0,
+            ...(adj.included !== undefined ? { included: adj.included } : {}),
+          })),
+          tipInput: Number(this.tipInput) || 0,
+          tipType: this.tipType,
+          tipAmount: computedTipAmount,
+          computedTotal,
+          expectedTotal,
+          diff,
+        }
+      }
+
+      if (options.includePhoto === true && this.receiptImage && this.receiptImage.startsWith('data:image/')) {
+        let compressed = await compressAndResizeImage(this.receiptImage, 800, 0.7)
+        if (estimateDataUrlBytes(compressed) > MAX_REPORT_IMAGE_BYTES) {
+          compressed = await compressAndResizeImage(this.receiptImage, 640, 0.55)
+        }
+        if (estimateDataUrlBytes(compressed) > MAX_REPORT_IMAGE_BYTES) {
+          compressed = await compressAndResizeImage(this.receiptImage, 480, 0.45)
+        }
+        payload.image = compressed
+      }
+
+      const response = await fetch(`${apiBase}/api/report-bug`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+
+      const resJson = await response.json().catch(() => ({}))
+
+      if (response.ok && resJson?.ok === true) {
+        this.scanIssueReported = true
+        return { ok: true }
+      }
+
+      const fallbackMessage =
+        response.status === 429
+          ? 'Too many reports sent. Please try again later.'
+          : response.status === 413
+            ? 'Attached Bill photo is too large. Try submitting without the photo.'
+            : 'Unable to send report right now. Please try again later.'
+
+      return {
+        ok: false,
+        error: resJson?.message || resJson?.error || fallbackMessage,
+      }
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        return { ok: false, error: 'Report request timed out. Please try again.' }
+      }
+      return { ok: false, error: 'Network error. Please check your connection and try again.' }
+    } finally {
+      clearTimeout(timeoutId)
+    }
   }
 })
 

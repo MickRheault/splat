@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach, vi } from 'vitest'
+import { describe, expect, test, beforeEach, afterEach, vi } from 'vitest'
 
 let isNativeVal = false
 
@@ -47,7 +47,8 @@ vi.mock('@revenuecat/purchases-capacitor', () => {
   }
 })
 
-import { store, itemsSubtotal, tipAmount, totalAdjustments, totalBill, billBreakdown, shareTextSummary, calculateSplitBreakdown } from './store'
+import { store, itemsSubtotal, tipAmount, totalAdjustments, totalBill, billBreakdown, shareTextSummary, calculateSplitBreakdown, canReportOcrError } from './store'
+import { API_BASE_URL } from './config'
 
 describe('Splat Core Store & Math Logic', () => {
   beforeEach(() => {
@@ -1460,6 +1461,279 @@ describe('Splat Core Store & Math Logic', () => {
 
       expect(store.adjustments[0].included).toBe(false)
       expect(savedBill.adjustments[0].included).toBe(true) // Saved history entry not mutated in place
+    })
+  })
+
+  describe('Scan Issue Report Submission Seam', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    describe('canReportOcrError eligibility helper', () => {
+      test('returns false for null, empty, or whitespace OCR errors', () => {
+        expect(canReportOcrError(null)).toBe(false)
+        expect(canReportOcrError('')).toBe(false)
+        expect(canReportOcrError('   ')).toBe(false)
+      })
+
+      test('returns false for quota, paywall, and per-minute rate-limit errors', () => {
+        expect(canReportOcrError('Scan limit reached. Upgrade to continue!')).toBe(false)
+        expect(canReportOcrError('LIMIT_EXCEEDED')).toBe(false)
+        expect(canReportOcrError('You have reached your 3 free scans for this month.')).toBe(false)
+        expect(canReportOcrError('Daily limit of 20 free scans reached for this network. Please try again tomorrow!')).toBe(false)
+        expect(canReportOcrError('Fair Use limit of 50 scans per week reached. Please wait until next week!')).toBe(false)
+        expect(canReportOcrError('Rate limit reached (max 4 scans per minute). Please wait a moment.')).toBe(false)
+        expect(canReportOcrError('RATE_LIMIT_EXCEEDED')).toBe(false)
+      })
+
+      test('returns true for real OCR failures including timeouts, server errors, billing outages, and false-negative rejections', () => {
+        expect(canReportOcrError('Request timed out after 45 seconds.')).toBe(true)
+        expect(canReportOcrError('Serverless Error: Status 500')).toBe(true)
+        expect(canReportOcrError('Gemini API returned status 503: High demand')).toBe(true)
+        expect(canReportOcrError('Please retry shortly. Manual splitting is still available.')).toBe(true)
+        expect(canReportOcrError('Gemini API returned an empty response.')).toBe(true)
+        expect(canReportOcrError('This image does not appear to be a valid receipt.')).toBe(true)
+        expect(canReportOcrError('Failed to fetch')).toBe(true)
+      })
+    })
+
+    describe('scanIssueReported lifecycle', () => {
+      test('initializes to false, sets to true on success, and resets on reset(), simulateOCR(), and parseWithGemini()', async () => {
+        expect(store.scanIssueReported).toBe(false)
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response(JSON.stringify({ ok: true }), { status: 200 })
+        )
+
+        store.ocrError = 'Request timed out after 45 seconds.'
+        const result = await store.submitScanIssueReport({ trigger: 'ocr_error' })
+        expect(result).toEqual({ ok: true })
+        expect(store.scanIssueReported).toBe(true)
+
+        // Reset clears the reported flag
+        store.reset()
+        expect(store.scanIssueReported).toBe(false)
+
+        // Starting a new scan via simulateOCR resets the flag
+        store.scanIssueReported = true
+        vi.useFakeTimers()
+        store.simulateOCR('demo_image_uri_0')
+        expect(store.scanIssueReported).toBe(false)
+        vi.advanceTimersByTime(1500)
+        vi.useRealTimers()
+
+        // Starting a new scan via parseWithGemini resets the flag
+        store.scanIssueReported = true
+        store.usageInfo = { passType: null, freeScansUsed: 0, freeScansLimit: 3, freeScansRemaining: 3 }
+        fetchSpy.mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'Serverless Error' }), { status: 500 })
+        )
+        await store.parseWithGemini('data:image/jpeg;base64,abc123')
+        expect(store.scanIssueReported).toBe(false)
+
+        fetchSpy.mockRestore()
+      })
+
+      test('does not persist scanIssueReported to localStorage', async () => {
+        const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+        store.scanIssueReported = true
+        await store.saveToLocalStorage()
+
+        const storeWrite = setItemSpy.mock.calls.find(([key]) => key === 'splat_store')
+        expect(storeWrite).toBeDefined()
+        const savedPayload = JSON.parse(storeWrite![1])
+        expect(savedPayload).not.toHaveProperty('scanIssueReported')
+
+        setItemSpy.mockRestore()
+      })
+    })
+
+    describe('submitScanIssueReport payload construction and privacy stripping', () => {
+      test('submits stripped Bill diagnostics for total_mismatch without Participants, Allocations, or billName', async () => {
+        store.billName = '2026-12-02 - Secret Private Dinner'
+        store.category = 'food_drink'
+        store.currencySymbol = '฿'
+        store.addParticipant('Alice Secret')
+        store.addParticipant('Bob Private')
+        store.addItem('Pad Thai', 250, 2)
+        store.addItem('Mango Sticky Rice', 120, 1)
+        store.adjustments = [
+          { id: 'adj_1', name: 'VAT (7%)', value: 25.9, included: true },
+          { id: 'adj_2', name: 'Service Charge', value: 37 }
+        ]
+        store.tipInput = 10
+        store.tipType = 'percentage'
+        store.expectedTotal = 500
+        store.receiptImage = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response(JSON.stringify({ ok: true }), { status: 200 })
+        )
+
+        const longNote = `   ${'x'.repeat(550)}   `
+        const res = await store.submitScanIssueReport({
+          trigger: 'total_mismatch',
+          note: longNote,
+          appVersion: '1.2.3'
+        })
+
+        expect(res).toEqual({ ok: true })
+        expect(store.scanIssueReported).toBe(true)
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+        const [url, init] = fetchSpy.mock.calls[0]
+        expect(url).toBe('/api/report-bug')
+        expect(init?.method).toBe('POST')
+
+        const body = JSON.parse(init?.body as string)
+        expect(body.deviceId).toEqual(expect.any(String))
+        expect(body.deviceId.length).toBeGreaterThan(0)
+        expect(body.trigger).toBe('total_mismatch')
+        expect(body.appVersion).toBe('1.2.3')
+        expect(body.platform).toBe('web')
+        expect(body.website).toBe('')
+        expect(body.note).toBe('x'.repeat(500))
+        expect(body.ocrError).toBeUndefined()
+        expect(body.image).toBeUndefined()
+
+        // Stripped Bill diagnostics
+        expect(body.billDiagnostics).toEqual({
+          category: 'food_drink',
+          currencySymbol: '฿',
+          items: [
+            { name: 'Pad Thai', price: 250, quantity: 2 },
+            { name: 'Mango Sticky Rice', price: 120, quantity: 1 }
+          ],
+          adjustments: [
+            { name: 'VAT (7%)', value: 25.9, included: true },
+            { name: 'Service Charge', value: 37 }
+          ],
+          tipInput: 10,
+          tipType: 'percentage',
+          tipAmount: 37,
+          computedTotal: 444,
+          expectedTotal: 500,
+          diff: -56
+        })
+
+        // Privacy assertions: no Participants, Allocations, item IDs, or billName
+        const serialized = JSON.stringify(body)
+        expect(serialized).not.toContain('Alice Secret')
+        expect(serialized).not.toContain('Bob Private')
+        expect(serialized).not.toContain('Secret Private Dinner')
+        expect(serialized).not.toContain('assignedTo')
+        expect(serialized).not.toContain('assignedQuantities')
+        expect(serialized).not.toContain('participants')
+        expect(serialized).not.toContain('billName')
+        expect(Object.keys(body.billDiagnostics.items[0])).toEqual(['name', 'price', 'quantity'])
+        expect(Object.keys(body.billDiagnostics.adjustments[0])).toEqual(['name', 'value', 'included'])
+        expect(Object.keys(body.billDiagnostics.adjustments[1])).toEqual(['name', 'value'])
+
+        fetchSpy.mockRestore()
+      })
+
+      test('submits ocr_error report with native API_BASE_URL, platform, and attaches photo only when opted in', async () => {
+        isNativeVal = true
+        store.ocrError = 'This image does not appear to be a valid receipt.'
+        store.receiptImage = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response(JSON.stringify({ ok: true }), { status: 200 })
+        )
+
+        const res = await store.submitScanIssueReport({
+          trigger: 'ocr_error',
+          note: '   Valid grocery Bill was rejected   ',
+          includePhoto: true
+        })
+
+        expect(res).toEqual({ ok: true })
+        const [url, init] = fetchSpy.mock.calls[0]
+        expect(url).toBe(`${API_BASE_URL}/api/report-bug`)
+
+        const body = JSON.parse(init?.body as string)
+        expect(body.trigger).toBe('ocr_error')
+        expect(body.platform).toBe('android')
+        expect(body.ocrError).toBe('This image does not appear to be a valid receipt.')
+        expect(body.note).toBe('Valid grocery Bill was rejected')
+        expect(body.billDiagnostics).toBeUndefined()
+        expect(body.image).toBe('data:image/jpeg;base64,/9j/4AAQSkZJRg==')
+        expect(body.appVersion).toEqual(expect.any(String))
+        expect(body.appVersion.length).toBeGreaterThan(0)
+
+        fetchSpy.mockRestore()
+      })
+
+      test('omits image when includePhoto is true but receiptImage is not a data:image URL', async () => {
+        store.ocrError = 'Gemini API returned an empty response.'
+        store.receiptImage = 'demo_image_uri_0'
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response(JSON.stringify({ ok: true }), { status: 200 })
+        )
+
+        await store.submitScanIssueReport({
+          trigger: 'ocr_error',
+          note: '   ',
+          includePhoto: true
+        })
+
+        const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string)
+        expect(body.image).toBeUndefined()
+        expect(body.note).toBeUndefined()
+
+        fetchSpy.mockRestore()
+      })
+    })
+
+    describe('submitScanIssueReport failure handling and Bill state preservation', () => {
+      test('returns friendly error, keeps scanIssueReported false, and preserves Bill state on non-OK HTTP response', async () => {
+        store.addItem('Ramen', 18, 1)
+        store.addAdjustment('Tax', 1.8)
+        store.expectedTotal = 22
+        store.ocrError = 'Serverless Error: Status 500'
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response(JSON.stringify({
+            error: 'RATE_LIMIT_EXCEEDED',
+            message: 'Too many issue reports sent. Please try again in an hour.'
+          }), { status: 429 })
+        )
+
+        const res = await store.submitScanIssueReport({ trigger: 'total_mismatch' })
+
+        expect(res).toEqual({
+          ok: false,
+          error: 'Too many issue reports sent. Please try again in an hour.'
+        })
+        expect(store.scanIssueReported).toBe(false)
+        expect(store.items).toHaveLength(1)
+        expect(store.items[0].name).toBe('Ramen')
+        expect(store.adjustments).toHaveLength(1)
+        expect(store.expectedTotal).toBe(22)
+        expect(store.ocrError).toBe('Serverless Error: Status 500')
+
+        fetchSpy.mockRestore()
+      })
+
+      test('returns friendly error and preserves Bill state on network failure', async () => {
+        store.addItem('Sushi Set', 45, 1)
+        store.expectedTotal = 50
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+
+        const res = await store.submitScanIssueReport({ trigger: 'total_mismatch' })
+
+        expect(res.ok).toBe(false)
+        expect(res.error).toBeTruthy()
+        expect(store.scanIssueReported).toBe(false)
+        expect(store.items).toHaveLength(1)
+        expect(store.items[0].name).toBe('Sushi Set')
+        expect(store.expectedTotal).toBe(50)
+
+        fetchSpy.mockRestore()
+      })
     })
   })
 })
