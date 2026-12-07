@@ -1,0 +1,5 @@
+# Tier 1 Playwright E2E Against Built Bundle and Gated OTA Releases
+
+Unit tests alone do not catch PrimeVue DOM regressions, mobile WebView layout bugs, `localStorage` persistence issues, or broken wiring between the Vue app and its `/api/*` endpoints. Previously, `deploy-ota.yml` also shipped live Capacitor OTA zips on every push to `main` in parallel with `ci.yml`, allowing broken commits to reach users.
+
+We decided to run Tier 1 E2E tests with `@playwright/test` against the built production bundle (`npm run build` + `vite preview`) across Mobile Chromium (`Pixel 7`) and Mobile WebKit (`iPhone 14`), hermetically mocking `/api/*` via `page.route()` and gating OTA deployment on Vitest, build, and Playwright all passing. We rejected running against `vite dev` (because `src/store.ts` takes a dev-only direct-to-Gemini OCR branch rather than `/api/ocr` and skips production minification), testing Chromium only (misses iOS WKWebView quirks), hitting live Gemini/Redis on every PR (flaky, slow, and burns quota — reserved for Tier 2 nightly/staging runs), and keeping the unasserted legacy `screenshot_test.js` script.
