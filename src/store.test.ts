@@ -47,7 +47,21 @@ vi.mock('@revenuecat/purchases-capacitor', () => {
   }
 })
 
-import { store, itemsSubtotal, tipAmount, totalAdjustments, totalBill, billBreakdown, shareTextSummary, calculateSplitBreakdown, canReportOcrError } from './store'
+import {
+  store,
+  itemsSubtotal,
+  tipAmount,
+  totalAdjustments,
+  totalBill,
+  scannedBillTotal,
+  receiptComparableTotal,
+  hasTotalMismatch,
+  totalMismatchDiff,
+  billBreakdown,
+  shareTextSummary,
+  calculateSplitBreakdown,
+  canReportOcrError
+} from './store'
 import { API_BASE_URL } from './config'
 
 describe('Splat Core Store & Math Logic', () => {
@@ -1966,6 +1980,213 @@ describe('Splat Core Store & Math Logic', () => {
 
         fetchSpy.mockRestore()
       })
+    })
+  })
+
+  describe('Bill Total Reconciliation & Entry Provenance (#83)', () => {
+    const mockOcrResponse = (ocrResult: Record<string, unknown>) =>
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify(ocrResult) }]
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      )
+
+    test('tags OCR-scanned entries as scanned and manually added Items/Adjustments as manual', async () => {
+      const fetchSpy = mockOcrResponse({
+        category: 'food_drink',
+        currencySymbol: '$',
+        items: [
+          { name: 'BEER', price: 18, quantity: 6 },
+          { name: 'CHICKEN', price: 14, quantity: 1 }
+        ],
+        adjustments: [{ name: 'Service Charge', value: 3, included: false }],
+        tip: 0,
+        total: 35
+      })
+
+      await store.parseWithGemini('data:image/jpeg;base64,abc')
+      fetchSpy.mockRestore()
+
+      expect(store.items.every(i => i.origin === 'scanned')).toBe(true)
+      expect(store.adjustments.every(a => a.origin === 'scanned')).toBe(true)
+      expect(store.tipOrigin).toBe('scanned')
+      expect(store.scannedTipAmount).toBe(0)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      store.addItem('Extra Drink', 8, 1)
+      store.addAdjustment('Tax', 4)
+      expect(store.items[2].origin).toBe('manual')
+      expect(store.adjustments[1].origin).toBe('manual')
+    })
+
+    test('does not flag total mismatch when user adds a flat tip, percentage tip, manual Adjustment, or manual Item after a clean scan', async () => {
+      const fetchSpy = mockOcrResponse({
+        category: 'food_drink',
+        currencySymbol: '$',
+        items: [
+          { name: 'BEER', price: 18, quantity: 6 },
+          { name: 'BRICK', price: 6, quantity: 1 },
+          { name: 'NEMS', price: 6, quantity: 1 },
+          { name: 'LAMB', price: 22, quantity: 1 },
+          { name: 'CHICKEN', price: 14, quantity: 1 }
+        ],
+        adjustments: [],
+        tip: 0,
+        total: 66
+      })
+
+      await store.parseWithGemini('data:image/jpeg;base64,abc')
+      fetchSpy.mockRestore()
+
+      expect(totalBill.value).toBe(66)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      // 1. Add flat $2 tip (exact #83 report)
+      store.tipInput = 2
+      store.markTipManual()
+      expect(totalBill.value).toBe(68)
+      expect(scannedBillTotal.value).toBe(66)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      // 2. Switch to percentage tip via Quick Tip
+      store.setQuickTip(15)
+      expect(totalBill.value).toBeCloseTo(75.9, 2)
+      expect(scannedBillTotal.value).toBe(66)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      // 3. Add manual Adjustment (e.g. Tax / Service Fee)
+      store.addAdjustment('Tax', 5)
+      expect(totalBill.value).toBeCloseTo(80.9, 2)
+      expect(scannedBillTotal.value).toBe(66)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      // 4. Add manual Item
+      store.addItem('Extra Dessert', 10, 1)
+      expect(totalBill.value).toBeCloseTo(92.4, 2)
+      expect(scannedBillTotal.value).toBe(66)
+      expect(hasTotalMismatch.value).toBe(false)
+    })
+
+    test('keeps mismatch quiet when printed Bill already includes a scanned tip, and when user increases it', async () => {
+      const fetchSpy = mockOcrResponse({
+        category: 'food_drink',
+        currencySymbol: '$',
+        items: [{ name: 'Steak', price: 50, quantity: 1 }],
+        adjustments: [],
+        tip: 10,
+        total: 60
+      })
+
+      await store.parseWithGemini('data:image/jpeg;base64,abc')
+      fetchSpy.mockRestore()
+
+      expect(store.scannedTipAmount).toBe(10)
+      expect(store.tipOrigin).toBe('scanned')
+      expect(totalBill.value).toBe(60)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      // User bumps tip from $10 to $15
+      store.tipInput = 15
+      store.markTipManual()
+      expect(totalBill.value).toBe(65)
+      expect(scannedBillTotal.value).toBe(60)
+      expect(hasTotalMismatch.value).toBe(false)
+    })
+
+    test('still flags genuine OCR misreads and does not let a user-added tip hide a real shortfall', async () => {
+      const fetchSpy = mockOcrResponse({
+        category: 'food_drink',
+        currencySymbol: '$',
+        items: [{ name: 'Dinner', price: 70, quantity: 1 }],
+        adjustments: [],
+        tip: 0,
+        total: 75
+      })
+
+      await store.parseWithGemini('data:image/jpeg;base64,abc')
+      fetchSpy.mockRestore()
+
+      expect(hasTotalMismatch.value).toBe(true)
+      expect(totalMismatchDiff.value).toBe(-5)
+
+      // Adding a $5 manual tip makes totalBill == $75, but the $5 OCR shortfall must still be flagged
+      store.tipInput = 5
+      store.markTipManual()
+      expect(totalBill.value).toBe(75)
+      expect(receiptComparableTotal.value).toBe(70)
+      expect(hasTotalMismatch.value).toBe(true)
+      expect(totalMismatchDiff.value).toBe(-5)
+    })
+
+    test('clears mismatch when user manually adds an OCR-missed Item or Adjustment to match expectedTotal, even with a tip added', async () => {
+      const fetchSpy = mockOcrResponse({
+        category: 'food_drink',
+        currencySymbol: '$',
+        items: [{ name: 'Burger', price: 15, quantity: 1 }],
+        adjustments: [],
+        tip: 0,
+        total: 20
+      })
+
+      await store.parseWithGemini('data:image/jpeg;base64,abc')
+      fetchSpy.mockRestore()
+
+      expect(hasTotalMismatch.value).toBe(true)
+      expect(totalMismatchDiff.value).toBe(-5)
+
+      // User adds the missing $5 Item that OCR skipped
+      store.addItem('Fries', 5, 1)
+      expect(receiptComparableTotal.value).toBe(20)
+      expect(hasTotalMismatch.value).toBe(false)
+
+      // User also adds a $3 tip — mismatch stays cleared
+      store.tipInput = 3
+      store.markTipManual()
+      expect(totalBill.value).toBe(23)
+      expect(hasTotalMismatch.value).toBe(false)
+    })
+
+    test('persists entry provenance across localStorage save/load and clears on reset()', async () => {
+      const fetchSpy = mockOcrResponse({
+        category: 'food_drink',
+        currencySymbol: '$',
+        items: [{ name: 'Pizza', price: 20, quantity: 1 }],
+        adjustments: [],
+        tip: 0,
+        total: 20
+      })
+
+      await store.parseWithGemini('data:image/jpeg;base64,abc')
+      fetchSpy.mockRestore()
+
+      store.tipInput = 4
+      store.markTipManual()
+      store.addAdjustment('Tax', 2)
+      await store.saveToLocalStorage()
+      const persistedSnapshot = localStorage.getItem('splat_store')
+      expect(persistedSnapshot).toBeTruthy()
+
+      store.reset()
+      expect(store.tipOrigin).toBe('scanned')
+      expect(store.scannedTipAmount).toBeNull()
+
+      // Simulate app reload with previously persisted state
+      localStorage.setItem('splat_store', persistedSnapshot!)
+      await store.loadFromLocalStorage()
+      expect(store.tipOrigin).toBe('manual')
+      expect(store.scannedTipAmount).toBe(0)
+      expect(store.items[0].origin).toBe('scanned')
+      expect(store.adjustments[0].origin).toBe('manual')
+      expect(hasTotalMismatch.value).toBe(false)
     })
   })
 })

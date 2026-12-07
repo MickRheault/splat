@@ -22,6 +22,8 @@ import {
   itemsSubtotal, 
   tipAmount, 
   totalBill, 
+  hasTotalMismatch,
+  totalMismatchDiff,
   billBreakdown, 
   shareTextSummary,
   getStorageItem,
@@ -1857,7 +1859,7 @@ const selectAllText = (event: Event) => {
             <span 
               class="text-[10px] cursor-pointer font-bold" 
               :class="store.tipType === 'percentage' ? 'text-primary' : 'text-secondary'"
-              @click="store.tipType = store.tipType === 'percentage' ? 'flat' : 'percentage'"
+              @click="store.toggleTipType()"
             >
               {{ store.tipType === 'percentage' ? '%' : 'Cash' }}
             </span>
@@ -1870,6 +1872,7 @@ const selectAllText = (event: Event) => {
             class="p-inputtext-sm w-full" 
             :inputStyle="{ width: '100%' }"
             @focus="selectAllText"
+            @update:modelValue="store.markTipManual()"
           />
         </div>
 
@@ -1882,13 +1885,13 @@ const selectAllText = (event: Event) => {
             :label="`${pct}%`" 
             class="p-button-outlined tip-tag-btn" 
             :class="{ 'p-button-primary': store.tipType === 'percentage' && store.tipInput === pct }"
-            @click="store.tipType = 'percentage'; store.tipInput = pct" 
+            @click="store.setQuickTip(pct)" 
           />
           <Button 
             label="0%" 
             class="p-button-outlined tip-tag-btn" 
             :class="{ 'p-button-primary': store.tipInput === 0 }"
-            @click="store.tipInput = 0" 
+            @click="store.clearTip()" 
           />
         </div>
 
@@ -1980,7 +1983,7 @@ const selectAllText = (event: Event) => {
 
           <!-- Expected Receipt Total Reconciliation Banner -->
           <div 
-            v-if="store.expectedTotal !== null && Math.abs(totalBill - store.expectedTotal) > 0.01" 
+            v-if="hasTotalMismatch && store.expectedTotal !== null" 
             class="mt-2.5 p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg flex flex-col gap-1.5 text-[11px] text-amber-200"
           >
             <div class="flex items-center justify-between font-bold">
@@ -1988,7 +1991,7 @@ const selectAllText = (event: Event) => {
                 <i class="pi pi-exclamation-triangle text-amber-400 text-xs"></i>
                 Receipt Total: {{ store.currencySymbol }}{{ store.expectedTotal.toFixed(2) }}
               </span>
-              <span class="text-[10px] text-amber-300">Diff: {{ store.currencySymbol }}{{ (totalBill - store.expectedTotal).toFixed(2) }}</span>
+              <span class="text-[10px] text-amber-300">Diff: {{ store.currencySymbol }}{{ totalMismatchDiff.toFixed(2) }}</span>
             </div>
             <div class="flex items-center justify-between gap-2">
               <div class="text-[10px] text-slate-300">
