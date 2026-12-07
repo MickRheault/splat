@@ -7,9 +7,20 @@ on:
       - 'public/updates/**'
       - '.github/workflows/**'
 
+concurrency:
+  group: deploy-ota-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  verify:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify.yml
+
   deploy-ota:
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: Production
     permissions:
       contents: write
