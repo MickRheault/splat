@@ -28,6 +28,7 @@ coverage
 *.keystore
 *.jks
 revenuecat-key.json
+google-services.json
 
 # Editor directories and files
 .vscode/*

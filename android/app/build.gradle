@@ -77,6 +77,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation 'com.facebook.android:facebook-core:19.0.1'
+    implementation platform('com.google.firebase:firebase-bom:35.2.0')
+    implementation 'com.google.firebase:firebase-analytics'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
@@ -85,11 +87,14 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+def servicesJSON = file('google-services.json')
+def hasGoogleServices = servicesJSON.exists() && !servicesJSON.getText('UTF-8').trim().isEmpty()
+if (hasGoogleServices) {
+    apply plugin: 'com.google.gms.google-services'
+} else if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
+    throw new GradleException(
+        "android/app/google-services.json must be present for Android release builds (Firebase Analytics)."
+    )
+} else {
+    logger.info("google-services.json not found, google-services plugin not applied. Firebase Analytics won't initialize in this debug build.")
 }

@@ -94,6 +94,7 @@
         <li><strong>Voluntary Scan Issue Reports:</strong> If a scan fails or produces a bill total mismatch and you voluntarily choose to submit a <strong>Scan Issue Report</strong>, Splat sends stripped bill diagnostics (category, currency symbol, parsed items, adjustments, tip settings, computed/expected totals, app version, platform, and any optional note you type) to the developer's private triage channel solely to debug and improve OCR accuracy. Participant names, allocations, raw device IDs, and IP addresses are never included in the forwarded report. Attaching a compressed copy of the scanned bill photo is strictly opt-in (unchecked by default); if you choose to attach it, the photo is used solely to debug the reported OCR issue and is deleted once the issue is resolved.</li>
         <li><strong>Device Identifiers &amp; IP Address:</strong> We collect an anonymous Device ID and IP address strictly to enforce free scan quotas, prevent automated abuse (including rate-limiting Scan Issue Reports), and verify active in-app purchase subscriptions.</li>
         <li><strong>Advertising Attribution (Android):</strong> On Android, Splat uses the Meta (Facebook) App Events SDK to measure ad campaign installs and automatic Google Play in-app purchases using the Android Advertising ID. Receipt images and Bill contents are never shared with Meta. You can reset or delete your Advertising ID at any time in your Android device's <em>Settings &rarr; Privacy &rarr; Ads</em>.</li>
+        <li><strong>App Analytics &amp; Conversion Measurement (Android):</strong> On Android, Splat uses Google Analytics for Firebase to measure app installs, app launches, and in-app purchase conversions for Google Ads campaign attribution. Receipt images and Bill contents are never sent to Firebase. You can reset or delete your Android Advertising ID at any time in your device's <em>Settings &rarr; Privacy &rarr; Ads</em>.</li>
         <li><strong>Local Bill & History Data:</strong> Your split bills, participant names, allocations, and saved receipt thumbnails are stored locally on your device's storage. They are not uploaded to central user databases.</li>
       </ul>
 
@@ -116,6 +117,7 @@
         <li><strong>Capgo:</strong> Used for over-the-air app updates.</li>
         <li><strong>Telegram:</strong> Used solely to deliver voluntarily submitted Scan Issue Reports (stripped bill diagnostics and optional opt-in bill photos) to the developer's private triage channel for debugging OCR issues.</li>
         <li><strong>Meta (Facebook) App Events SDK (Android):</strong> Used to attribute app installs and Google Play in-app purchases from Meta advertising campaigns.</li>
+        <li><strong>Google Analytics for Firebase (Android):</strong> Used to measure app opens and Google Play in-app purchase conversions for Google Ads attribution.</li>
       </ul>
 
       <h2>4. Data Retention & Security</h2>
