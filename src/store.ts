@@ -93,6 +93,8 @@ export const compressAndResizeImage = (dataUrl: string, maxDim = 800, quality = 
 
 
 
+export type EntryOrigin = 'scanned' | 'manual'
+
 export interface Item {
   id: string
   name: string
@@ -101,6 +103,7 @@ export interface Item {
   quantity: number
   assignedQuantities?: Record<string, number>
   isSplitEvenly?: boolean
+  origin?: EntryOrigin
 }
 
 export interface Participant {
@@ -113,6 +116,7 @@ export interface Adjustment {
   name: string
   value: number
   included?: boolean
+  origin?: EntryOrigin
 }
 
 export type ScanIssueTrigger = 'ocr_error' | 'total_mismatch'
@@ -204,6 +208,8 @@ export const store = reactive({
   adjustments: [] as Adjustment[],
   tipInput: 0,
   tipType: 'percentage' as 'percentage' | 'flat',
+  tipOrigin: 'scanned' as EntryOrigin,
+  scannedTipAmount: null as number | null,
   expectedTotal: null as number | null,
   currencySymbol: '$',
   category: 'food_drink' as 'food_drink' | 'groceries' | 'transport_fuel' | 'lodging' | 'tickets_entertainment' | 'shopping' | 'activities' | 'general',
@@ -229,6 +235,8 @@ export const store = reactive({
     this.adjustments = []
     this.tipInput = 0
     this.tipType = 'percentage'
+    this.tipOrigin = 'scanned'
+    this.scannedTipAmount = null
     this.expectedTotal = null
     this.ocrError = null
     this.scanIssueReported = false
@@ -324,15 +332,18 @@ export const store = reactive({
             assignedTo: [],
             quantity: qty,
             assignedQuantities: {},
-            isSplitEvenly: qty > 1 ? true : undefined
+            isSplitEvenly: qty > 1 ? true : undefined,
+            origin: 'scanned' as EntryOrigin
           }
         })
         
         this.adjustments = [
-          { id: `adj_${Date.now()}_0`, name: 'Tax / VAT', value: template.tax }
+          { id: `adj_${Date.now()}_0`, name: 'Tax / VAT', value: template.tax, origin: 'scanned' as EntryOrigin }
         ]
         this.tipInput = 0
         this.tipType = 'percentage'
+        this.tipOrigin = 'scanned'
+        this.scannedTipAmount = null
         
         this.isParsing = false
         this.decrementSimulatedScan()
@@ -347,9 +358,30 @@ export const store = reactive({
     this.adjustments.push({
       id: `adj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       name,
-      value
+      value,
+      origin: 'manual'
     })
     this.saveToLocalStorage()
+  },
+
+  markTipManual() {
+    this.tipOrigin = 'manual'
+  },
+
+  toggleTipType() {
+    this.tipType = this.tipType === 'percentage' ? 'flat' : 'percentage'
+    this.tipOrigin = 'manual'
+  },
+
+  setQuickTip(percentage: number) {
+    this.tipType = 'percentage'
+    this.tipInput = percentage
+    this.tipOrigin = 'manual'
+  },
+
+  clearTip() {
+    this.tipInput = 0
+    this.tipOrigin = 'manual'
   },
 
   removeAdjustment(id: string) {
@@ -477,7 +509,8 @@ export const store = reactive({
           assignedTo: [],
           quantity: qty,
           assignedQuantities: {},
-          isSplitEvenly: isSplitEvenly
+          isSplitEvenly: isSplitEvenly,
+          origin: 'scanned' as EntryOrigin
         }
       })
       this.adjustments = (result.adjustments || [])
@@ -485,11 +518,14 @@ export const store = reactive({
           id: `adj_${Date.now()}_${idx}`,
           name: adj.name || 'Tax',
           value: Number(adj.value) || 0,
-          included: adj.included === true
+          included: adj.included === true,
+          origin: 'scanned' as EntryOrigin
         }))
         .filter((adj: Adjustment) => adj.value !== 0)
       this.tipInput = Number(result.tip) || 0
       this.tipType = 'flat'
+      this.tipOrigin = 'scanned'
+      this.scannedTipAmount = this.tipInput
 
       const extractedGrandTotal = result.total !== undefined && result.total !== null ? Number(result.total) : null
       this.expectedTotal = (extractedGrandTotal !== null && !isNaN(extractedGrandTotal)) ? extractedGrandTotal : null
@@ -666,7 +702,8 @@ export const store = reactive({
       assignedTo, 
       quantity, 
       assignedQuantities,
-      isSplitEvenly: quantity > 1 ? true : undefined
+      isSplitEvenly: quantity > 1 ? true : undefined,
+      origin: 'manual'
     })
     this.saveToLocalStorage()
   },
@@ -739,6 +776,8 @@ export const store = reactive({
         adjustments: this.adjustments,
         tipInput: this.tipInput,
         tipType: this.tipType,
+        tipOrigin: this.tipOrigin,
+        scannedTipAmount: this.scannedTipAmount,
         currencySymbol: this.currencySymbol,
         category: this.category,
         expectedTotal: this.expectedTotal,
@@ -808,6 +847,8 @@ export const store = reactive({
       if (data.adjustments) this.adjustments = data.adjustments
       if (data.tipInput !== undefined) this.tipInput = Number(data.tipInput) || 0
       if (data.tipType) this.tipType = data.tipType
+      if (data.tipOrigin === 'scanned' || data.tipOrigin === 'manual') this.tipOrigin = data.tipOrigin
+      if (data.scannedTipAmount !== undefined) this.scannedTipAmount = data.scannedTipAmount
       if (data.currencySymbol) this.currencySymbol = data.currencySymbol
       if (data.category) this.category = data.category
       if (data.expectedTotal !== undefined) this.expectedTotal = data.expectedTotal
@@ -1025,6 +1066,67 @@ export const totalAdjustments = computed(() => {
 
 export const totalBill = computed(() => {
   return itemsSubtotal.value + totalAdjustments.value + tipAmount.value
+})
+
+/**
+ * Whether the tip has been manually entered or modified after an OCR scan.
+ */
+const isTipManuallyModified = computed(() => {
+  if (store.tipOrigin === 'manual') return true
+  if (store.scannedTipAmount !== null) {
+    if (store.tipType !== 'flat') return true
+    if (Math.abs((Number(store.tipInput) || 0) - store.scannedTipAmount) > 0.001) return true
+  }
+  return false
+})
+
+/**
+ * Total computed strictly from OCR-scanned Items, Adjustments, and tip.
+ * Excludes manually added Items, manually added Adjustments, and post-scan tip edits.
+ */
+export const scannedBillTotal = computed(() => {
+  const scannedItemsSum = store.items.reduce(
+    (sum, item) => (item.origin === 'manual' ? sum : sum + (Number(item.price) || 0)),
+    0
+  )
+  const scannedAdjustmentsSum = sumAdditiveAdjustments(
+    store.adjustments.filter(adj => adj.origin !== 'manual'),
+    scannedItemsSum
+  )
+  const scannedTip = isTipManuallyModified.value
+    ? (store.scannedTipAmount ?? 0)
+    : tipAmount.value
+  return scannedItemsSum + scannedAdjustmentsSum + scannedTip
+})
+
+/**
+ * Current Bill total comparable against the printed OCR expectedTotal.
+ * Includes manually added Items and Adjustments (so adding a missing scanned line resolves
+ * a genuine OCR mismatch), while excluding a user-added tip when the scanned Bill had no tip.
+ */
+export const receiptComparableTotal = computed(() => {
+  const excludeUserAddedTip =
+    isTipManuallyModified.value && (store.scannedTipAmount ?? 0) === 0
+  return itemsSubtotal.value + totalAdjustments.value + (excludeUserAddedTip ? 0 : tipAmount.value)
+})
+
+/**
+ * True when the Bill has a printed OCR expectedTotal and neither the scanned-only total
+ * nor the receipt-comparable total reconciles with it.
+ */
+export const hasTotalMismatch = computed(() => {
+  if (store.expectedTotal === null) return false
+  const expected = store.expectedTotal
+  if (Math.abs(scannedBillTotal.value - expected) <= 0.01) return false
+  return Math.abs(receiptComparableTotal.value - expected) > 0.01
+})
+
+/**
+ * Signed difference shown in the mismatch banner (receiptComparableTotal - expectedTotal).
+ */
+export const totalMismatchDiff = computed(() => {
+  if (store.expectedTotal === null) return 0
+  return receiptComparableTotal.value - store.expectedTotal
 })
 
 export const billBreakdown = computed(() => {
