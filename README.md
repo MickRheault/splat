@@ -9,7 +9,7 @@ Intelligent, camera-enabled bill allocation application. Splat turns a photo of 
 **[Get it on Google Play →](https://play.google.com/store/apps/details?id=com.mickrheault.splat)**
 
 [![CI](https://github.com/MickRheault/splat/actions/workflows/ci.yml/badge.svg)](https://github.com/MickRheault/splat/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-142%20passing-brightgreen)](https://github.com/MickRheault/splat)
+[![Tests](https://img.shields.io/badge/tests-Vitest%20%2B%20Playwright-brightgreen)](docs/e2e-testing.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)](https://www.typescriptlang.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.x-emerald)](https://vuejs.org/)
 [![Capacitor](https://img.shields.io/badge/Capacitor-8.x-119EFF)](https://capacitorjs.com/)
@@ -48,7 +48,7 @@ The application architecture follows a domain model with ubiquitous language:
 | :--- | :--- |
 | **Frontend** | Vue 3 (Composition API), TypeScript, PrimeVue, Tailwind CSS |
 | **Tooling & Build** | Vite, Vue-TSC, PostCSS |
-| **Testing** | Vitest, Vue Test Utils, Happy-DOM |
+| **Testing** | Vitest (jsdom), Vue Test Utils, Playwright |
 | **Native Runtime** | Capacitor 8 (iOS & Android), Capgo Live OTA Updates |
 | **AI & OCR** | Google Gemini Multimodal API via secure serverless proxy |
 | **Backend & Storage** | Vercel Serverless Functions, Upstash Redis |
@@ -79,14 +79,15 @@ cp .env.example .env
 npm run dev
 ```
 
-Manual entry and bill allocation work out of the box with zero external credentials. For OCR bill scanning, set `GEMINI_API_KEY` and Redis variables in `.env`. For native in-app purchases, refer to the [Billing Setup Guide](docs/billing.md).
+Manual entry and bill allocation work out of the box with zero external credentials. For OCR bill scanning, set `GEMINI_API_KEY` and Redis variables in `.env`. For native in-app purchases, refer to the [Billing Setup Guide](docs/billing.md). For running and extending the Playwright suite, see the [E2E Testing Guide](docs/e2e-testing.md).
 
 ### Scripts
 
 | Command | Purpose |
 | :--- | :--- |
 | `npm run dev` | Start local Vite development server |
-| `npm test` | Run test suite with Vitest (140+ unit/integration tests) |
+| `npm test` | Run unit and integration test suite with Vitest |
+| `npm run test:e2e` | Run Tier 1 Playwright E2E suite against the built bundle (Mobile Chromium & WebKit) |
 | `npm run build` | Type-check with `vue-tsc` and compile production bundle |
 | `npm run preview` | Serve production build locally |
 
@@ -103,7 +104,9 @@ splat/
 │   ├── services/    # Native integrations (Capacitor, billing, sharing)
 │   ├── store.ts     # Core reactive domain state, allocation math & reconciliation
 │   └── App.vue      # Main application interface and step flow
-├── docs/            # Architecture documentation, ADRs, and billing setup
+├── tests/
+│   └── e2e/         # Tier 1 Playwright E2E specs and hermetic API fixtures
+├── docs/            # Architecture docs, ADRs, billing.md, and e2e-testing.md
 ├── ios/             # Native iOS project (Capacitor)
 └── android/         # Native Android project (Capacitor)
 ```

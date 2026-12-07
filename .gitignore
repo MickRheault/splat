@@ -15,8 +15,10 @@ dist-ssr
 .env.*
 !.env.example
 
-# Test coverage
+# Test coverage & Playwright artifacts
 coverage
+playwright-report
+test-results
 
 # Deployment
 .vercel
