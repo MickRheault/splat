@@ -1527,7 +1527,7 @@ const selectAllText = (event: Event) => {
       </div>
 
       <!-- OCR Error Notice -->
-      <div v-if="store.ocrError" class="error-banner mb-3">
+      <div v-if="store.ocrError" data-testid="ocr-error-banner" class="error-banner mb-3">
         <div class="flex justify-between items-start">
           <div class="flex gap-2 items-start text-left">
             <i class="pi pi-exclamation-triangle text-rose-500 mt-0.5" style="font-size: 1.1rem;"></i>
@@ -1556,7 +1556,7 @@ const selectAllText = (event: Event) => {
       </div>
 
       <!-- Pending Scan Interrupted Recovery Banner -->
-      <div v-if="hasPendingScanRecovery && store.pendingScanImage && !store.isParsing" class="mb-3 p-3 bg-blue-950/80 border-2 border-blue-500 rounded-xl text-white shadow-[3px_3px_0px_rgba(59,130,246,0.6)]">
+      <div v-if="hasPendingScanRecovery && store.pendingScanImage && !store.isParsing" data-testid="pending-scan-banner" class="mb-3 p-3 bg-blue-950/80 border-2 border-blue-500 rounded-xl text-white shadow-[3px_3px_0px_rgba(59,130,246,0.6)]">
         <div class="flex items-start justify-between gap-2">
           <div class="flex gap-2.5 items-start text-left">
             <i class="pi pi-sync text-blue-400 mt-1" style="font-size: 1.2rem;"></i>
@@ -1590,6 +1590,7 @@ const selectAllText = (event: Event) => {
       <div class="flex flex-col gap-4">
         <!-- Option 1: Live Camera -->
         <div 
+          data-testid="capture-camera-card"
           class="capture-option-card" 
           :class="{ 'locked-option': isScanLimitReached || !isOnline }"
           @click="triggerCamera"
@@ -1608,6 +1609,7 @@ const selectAllText = (event: Event) => {
           <input 
             type="file" 
             ref="cameraInput" 
+            data-testid="camera-file-input"
             accept="image/*" 
             capture="environment" 
             class="hidden" 
@@ -1617,6 +1619,7 @@ const selectAllText = (event: Event) => {
 
         <!-- Option 2: Upload Receipt Image from Gallery -->
         <div 
+          data-testid="capture-gallery-card"
           class="capture-option-card" 
           :class="{ 'locked-option': isScanLimitReached || !isOnline }"
           @click="triggerGallery"
@@ -1635,6 +1638,7 @@ const selectAllText = (event: Event) => {
           <input 
             type="file" 
             ref="galleryInput" 
+            data-testid="gallery-file-input"
             accept="image/*" 
             class="hidden" 
             @change="onFileCaptured" 
@@ -1720,6 +1724,7 @@ const selectAllText = (event: Event) => {
             <div 
               v-for="split in visibleSplits" 
               :key="split.splitId" 
+              data-testid="history-card"
               class="history-card flex items-center"
               @click="loadSavedSplit(split)"
             >
@@ -1816,6 +1821,7 @@ const selectAllText = (event: Event) => {
           <div 
             v-for="item in store.items" 
             :key="item.id" 
+            data-testid="item-row"
             class="item-row flex gap-2 items-center"
           >
             <InputText 
@@ -1837,6 +1843,7 @@ const selectAllText = (event: Event) => {
             />
             <Button 
               icon="pi pi-cog" 
+              data-testid="item-edit-btn"
               class="p-button-text p-button-secondary p-button-sm shrink-0" 
               :style="{ width: '32px', minWidth: '32px', height: '32px', padding: '0' }"
               @click="openEditItemModal(item.id)" 
@@ -1911,6 +1918,7 @@ const selectAllText = (event: Event) => {
             <div 
               v-for="adj in store.adjustments" 
               :key="adj.id" 
+              data-testid="adjustment-row"
               class="item-row adjustment-row"
             >
                <InputText 
@@ -1955,7 +1963,7 @@ const selectAllText = (event: Event) => {
         </div>
 
         <!-- Totals Preview card (Receipt Sticker style) -->
-        <div class="receipt-totals-sticker">
+        <div data-testid="receipt-totals-sticker" class="receipt-totals-sticker">
           <div class="flex justify-between">
             <span>SUBTOTAL:</span>
             <span class="font-bold">{{ store.currencySymbol }}{{ itemsSubtotal.toFixed(2) }}</span>
@@ -1978,12 +1986,13 @@ const selectAllText = (event: Event) => {
           </div>
           <div class="flex justify-between font-bold text-base mt-1">
             <span>TOTAL BILL:</span>
-            <span class="text-primary-pink">{{ store.currencySymbol }}{{ totalBill.toFixed(2) }}</span>
+            <span data-testid="bill-total-amount" class="text-primary-pink">{{ store.currencySymbol }}{{ totalBill.toFixed(2) }}</span>
           </div>
 
           <!-- Expected Receipt Total Reconciliation Banner -->
           <div 
             v-if="hasTotalMismatch && store.expectedTotal !== null" 
+            data-testid="total-mismatch-banner"
             class="mt-2.5 p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg flex flex-col gap-1.5 text-[11px] text-amber-200"
           >
             <div class="flex items-center justify-between font-bold">
@@ -2036,6 +2045,7 @@ const selectAllText = (event: Event) => {
           <div 
             v-for="(p, pIdx) in store.participants" 
             :key="p.id" 
+            data-testid="participant-row"
             class="participant-badge-row"
           >
             <div class="flex items-center gap-3 flex-1 mr-2">
@@ -2076,7 +2086,7 @@ const selectAllText = (event: Event) => {
     <!-- Step 4: Cost Allocation -->
     <div v-else-if="store.step === 'allocate'" class="step-view">
       <!-- Validation warning banner -->
-      <div v-if="hasAllocationErrors" class="bg-amber-500/10 border-2 border-amber-500 text-amber-500 p-2.5 rounded-lg text-xs font-bold flex items-center gap-2 mb-3">
+      <div v-if="hasAllocationErrors" data-testid="allocation-error-banner" class="bg-amber-500/10 border-2 border-amber-500 text-amber-500 p-2.5 rounded-lg text-xs font-bold flex items-center gap-2 mb-3">
         <i class="pi pi-exclamation-triangle"></i>
         <span>Some items are not fully allocated. Tap them to assign quantities.</span>
       </div>
@@ -2093,6 +2103,7 @@ const selectAllText = (event: Event) => {
         <div 
           v-for="item in store.items" 
           :key="item.id" 
+          data-testid="alloc-item-card"
           class="alloc-item-card" 
           :class="{ 'bulk-selected': bulkSelectedItems.includes(item.id), 'bulk-mode-item': isBulkMode }"
           @pointerdown="onItemPointerDown($event, item.id)"
@@ -2263,6 +2274,7 @@ const selectAllText = (event: Event) => {
           <div 
             v-for="p in billBreakdown" 
             :key="p.id" 
+            data-testid="share-participant-card"
             class="person-split-card"
             @click="openPersonDetail(p)"
           >
@@ -2454,6 +2466,7 @@ const selectAllText = (event: Event) => {
           <div class="flex justify-between items-center bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-lg">
             <span class="text-xs font-bold text-slate-700 dark:text-slate-300">Split Evenly</span>
             <Button 
+              data-testid="split-evenly-toggle"
               :icon="selectedItem.isSplitEvenly ? 'pi pi-check-circle' : 'pi pi-circle'" 
               :label="selectedItem.isSplitEvenly ? 'Enabled' : 'Disabled'"
               class="p-button-sm py-1 px-2 text-xs shrink-0"
@@ -2530,6 +2543,7 @@ const selectAllText = (event: Event) => {
               <div 
                 v-for="p in store.participants" 
                 :key="p.id" 
+                data-testid="alloc-qty-row"
                 class="flex justify-between items-center p-2 rounded-lg border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900"
               >
                 <div class="flex items-center gap-3">
@@ -2540,6 +2554,7 @@ const selectAllText = (event: Event) => {
                 <div class="flex items-center gap-2">
                   <Button 
                     icon="pi pi-minus" 
+                    data-testid="alloc-qty-dec"
                     class="p-button-rounded p-button-text p-button-sm" 
                     :disabled="!(selectedItem.assignedQuantities && selectedItem.assignedQuantities[p.id] > 0)"
                     @click="decrementAssignment(selectedItem.id, p.id)" 
@@ -2548,12 +2563,14 @@ const selectAllText = (event: Event) => {
                     type="number" 
                     step="any"
                     min="0"
+                    data-testid="alloc-qty-input"
                     :value="(selectedItem.assignedQuantities && selectedItem.assignedQuantities[p.id]) || 0"
                     @input="onAllocationValueInput(selectedItem.id, p.id, $event)"
                     class="w-12 text-center font-bold border-2 border-black rounded bg-white text-black p-0.5 text-xs focus:outline-none focus:border-primary"
                   />
                   <Button 
                     icon="pi pi-plus" 
+                    data-testid="alloc-qty-inc"
                     class="p-button-rounded p-button-text p-button-sm" 
                     :disabled="getRemainingQuantity(selectedItem) <= 0"
                     @click="incrementAssignment(selectedItem.id, p.id)" 
@@ -2590,6 +2607,7 @@ const selectAllText = (event: Event) => {
             <div 
               v-for="p in store.participants" 
               :key="p.id" 
+              data-testid="alloc-selection-row"
               class="selection-row"
               :class="{ 'selected': selectedItem.assignedTo.includes(p.id) }"
               @click="store.toggleItemAssignment(selectedItem.id, p.id)"
@@ -2638,12 +2656,13 @@ const selectAllText = (event: Event) => {
       <div class="flex flex-col gap-4">
         <div class="flex flex-col gap-1">
           <label class="text-xs font-bold text-secondary uppercase">Item Name</label>
-          <InputText v-model="editingItemName" class="p-inputtext-sm w-full" />
+          <InputText v-model="editingItemName" data-testid="edit-item-name" class="p-inputtext-sm w-full" />
         </div>
         <div class="flex flex-col gap-1">
           <label class="text-xs font-bold text-secondary uppercase">Total Price</label>
           <InputNumber 
             v-model="editingItemPrice" 
+            data-testid="edit-item-price"
             mode="decimal" 
             :min="0"
             :minFractionDigits="2" 
@@ -2657,15 +2676,17 @@ const selectAllText = (event: Event) => {
           <div class="flex items-center justify-between p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
             <Button 
               icon="pi pi-minus" 
+              data-testid="edit-item-qty-dec"
               class="p-button-rounded p-button-text p-button-sm" 
               :disabled="editingItemQuantity <= 1"
               @click="editingItemQuantity = Math.max(1, editingItemQuantity - 1)" 
             />
-            <span class="text-lg font-black w-12 text-center text-slate-800 dark:text-slate-200">
+            <span data-testid="edit-item-qty-value" class="text-lg font-black w-12 text-center text-slate-800 dark:text-slate-200">
               {{ editingItemQuantity }}
             </span>
             <Button 
               icon="pi pi-plus" 
+              data-testid="edit-item-qty-inc"
               class="p-button-rounded p-button-text p-button-sm" 
               @click="editingItemQuantity = editingItemQuantity + 1" 
             />
