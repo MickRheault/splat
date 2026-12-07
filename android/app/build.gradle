@@ -1,8 +1,45 @@
 apply plugin: 'com.android.application'
 
+def loadRootEnvValue = { String key ->
+    def fromProp = project.findProperty(key)?.toString()?.trim()
+    if (fromProp) return fromProp
+    def fromEnv = System.getenv(key)?.trim()
+    if (fromEnv) return fromEnv
+    def envFile = rootProject.file('../.env')
+    if (envFile.exists()) {
+        for (String rawLine : envFile.readLines('UTF-8')) {
+            def line = rawLine.trim()
+            if (!line || line.startsWith('#')) continue
+            if (line.startsWith('export ')) line = line.substring(7).trim()
+            def eqIdx = line.indexOf('=')
+            if (eqIdx > 0 && line.substring(0, eqIdx).trim() == key) {
+                def val = line.substring(eqIdx + 1).trim()
+                if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+                    val = val.substring(1, val.length() - 1)
+                }
+                return val.trim()
+            }
+        }
+    }
+    return ""
+}
+
+def metaAppId = loadRootEnvValue('META_APP_ID')
+def metaClientToken = loadRootEnvValue('META_CLIENT_TOKEN')
+def hasMetaConfig = !metaAppId.isEmpty() && !metaClientToken.isEmpty()
+
+if (!hasMetaConfig && gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
+    throw new GradleException(
+        "META_APP_ID and META_CLIENT_TOKEN must be set in root .env or environment variables for Android release builds."
+    )
+}
+
 android {
     namespace = "com.mickrheault.splat"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        resValues = true
+    }
     defaultConfig {
         applicationId "com.mickrheault.splat"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -10,6 +47,9 @@ android {
         versionCode 210
         versionName "0.0.210"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        resValue "string", "facebook_app_id", metaAppId
+        resValue "string", "facebook_client_token", metaClientToken
+        manifestPlaceholders["metaAutoInitEnabled"] = hasMetaConfig.toString()
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -36,6 +76,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation 'com.facebook.android:facebook-core:19.0.1'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

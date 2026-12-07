@@ -92,7 +92,8 @@
       <ul>
         <li><strong>Camera & Receipt Photos:</strong> When you snap a receipt photo or upload an image from your device gallery, the photo is transmitted securely via HTTPS to our backend service solely to perform Artificial Intelligence Optical Character Recognition (AI OCR) to extract receipt items and prices. Receipt images are processed in memory and are <strong>NEVER stored permanently</strong> on cloud servers, nor are they used for advertising or model training (except when you explicitly opt in to attach a photo to a voluntary Scan Issue Report, as described below).</li>
         <li><strong>Voluntary Scan Issue Reports:</strong> If a scan fails or produces a bill total mismatch and you voluntarily choose to submit a <strong>Scan Issue Report</strong>, Splat sends stripped bill diagnostics (category, currency symbol, parsed items, adjustments, tip settings, computed/expected totals, app version, platform, and any optional note you type) to the developer's private triage channel solely to debug and improve OCR accuracy. Participant names, allocations, raw device IDs, and IP addresses are never included in the forwarded report. Attaching a compressed copy of the scanned bill photo is strictly opt-in (unchecked by default); if you choose to attach it, the photo is used solely to debug the reported OCR issue and is deleted once the issue is resolved.</li>
-        <li><strong>Device Identifiers & IP Address:</strong> We collect an anonymous Device ID and IP address strictly to enforce free scan quotas, prevent automated abuse (including rate-limiting Scan Issue Reports), and verify active in-app purchase subscriptions.</li>
+        <li><strong>Device Identifiers &amp; IP Address:</strong> We collect an anonymous Device ID and IP address strictly to enforce free scan quotas, prevent automated abuse (including rate-limiting Scan Issue Reports), and verify active in-app purchase subscriptions.</li>
+        <li><strong>Advertising Attribution (Android):</strong> On Android, Splat uses the Meta (Facebook) App Events SDK to measure ad campaign installs and automatic Google Play in-app purchases using the Android Advertising ID. Receipt images and Bill contents are never shared with Meta. You can reset or delete your Advertising ID at any time in your Android device's <em>Settings &rarr; Privacy &rarr; Ads</em>.</li>
         <li><strong>Local Bill & History Data:</strong> Your split bills, participant names, allocations, and saved receipt thumbnails are stored locally on your device's storage. They are not uploaded to central user databases.</li>
       </ul>
 
@@ -114,6 +115,7 @@
         <li><strong>Vercel & Upstash Redis:</strong> Used for secure cloud hosting, API serverless processing, and quota rate limiting.</li>
         <li><strong>Capgo:</strong> Used for over-the-air app updates.</li>
         <li><strong>Telegram:</strong> Used solely to deliver voluntarily submitted Scan Issue Reports (stripped bill diagnostics and optional opt-in bill photos) to the developer's private triage channel for debugging OCR issues.</li>
+        <li><strong>Meta (Facebook) App Events SDK (Android):</strong> Used to attribute app installs and Google Play in-app purchases from Meta advertising campaigns.</li>
       </ul>
 
       <h2>4. Data Retention & Security</h2>
