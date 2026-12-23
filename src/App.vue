@@ -32,9 +32,11 @@ import {
   removeStorageItem,
   getDeviceId,
   calculateSplitBreakdown,
+  compressAndResizeImage,
   canReportOcrError,
   type ScanIssueTrigger
 } from './store'
+import { isNewerVersion } from './services/otaVersion'
 import pkg from '../package.json'
 
 const appVersion = ref(pkg.version || '0.0.0')
@@ -243,6 +245,43 @@ watch(() => store.showPaywall, (open) => {
   if (open) loadStorePrices()
 })
 
+// In-app notice / confirm dialog (replaces blocking window.alert / window.confirm,
+// which render raw iOS alerts over the webview).
+interface AppNotice {
+  title: string
+  message: string
+  confirmText: string
+  cancelText?: string
+  onConfirm?: () => void
+  onCancel?: () => void
+}
+const appNotice = ref<AppNotice | null>(null)
+
+const showNotice = (message: string) => {
+  appNotice.value = { title: 'Splat', message, confirmText: 'OK' }
+}
+
+const askConfirm = (message: string, confirmText = 'Continue'): Promise<boolean> => {
+  return new Promise((resolve) => {
+    appNotice.value = {
+      title: 'Confirm',
+      message,
+      confirmText,
+      cancelText: 'Cancel',
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false)
+    }
+  })
+}
+
+const handleNoticeDecision = (accepted: boolean) => {
+  const notice = appNotice.value
+  appNotice.value = null
+  if (!notice) return
+  if (accepted) notice.onConfirm?.()
+  else notice.onCancel?.()
+}
+
 const handlePaywallPurchase = async () => {
   if (isPurchasing.value) return
   isPurchasing.value = true
@@ -254,13 +293,13 @@ const handlePaywallPurchase = async () => {
     store.ocrError = null
     store.showPaywall = false
     await store.fetchUsage()
-    alert(`Purchase Activated! Your ${option === 'trip' ? '14-Day Pass' : 'Yearly Pro'} plan is now active. Try scanning your receipt again!`)
+    showNotice(`Purchase Activated! Your ${option === 'trip' ? '14-Day Pass' : 'Yearly Pro'} plan is now active. Try scanning your receipt again!`)
   } catch (e: any) {
     console.error('Purchase failed:', e)
     if (billingManager.isUserCancelledError(e)) {
       console.log('User cancelled purchase')
     } else {
-      alert('Purchase could not be completed. Please try again or use Restore Purchases.')
+      showNotice('Purchase could not be completed. Please try again or use Restore Purchases.')
     }
   } finally {
     isPurchasing.value = false
@@ -274,14 +313,14 @@ const handleRestorePurchases = async () => {
     const hasActivePass = await billingManager.restore()
     if (hasActivePass) {
       await store.fetchUsage()
-      alert('Purchases restored successfully!')
+      showNotice('Purchases restored successfully!')
       store.showPaywall = false
     } else {
-      alert('No active entitlements found to restore.')
+      showNotice('No active entitlements found to restore.')
     }
   } catch (e: any) {
     console.error('Restore purchases failed:', e)
-    alert('Restore failed:\n' + billingManager.formatError(e))
+    showNotice('Restore failed. Please try again shortly.')
   } finally {
     isPurchasing.value = false
   }
@@ -323,10 +362,10 @@ const handleDevAction = async (type: 'trip' | 'yearly' | 'reset') => {
     store.clearSimulatedUsage()
     await store.fetchUsage()
     store.ocrError = null
-    alert(type === 'reset' ? 'Test billing reset.' : `Verified test ${type} pass activated.`)
+    showNotice(type === 'reset' ? 'Test billing reset.' : `Verified test ${type} pass activated.`)
     isDevMenuOpen.value = false
   } catch (err: any) {
-    alert(err.message || 'Test billing failed. Please retry.')
+    showNotice(err.message || 'Test billing failed. Please retry.')
   } finally {
     isPerformingDevAction.value = false
   }
@@ -483,8 +522,9 @@ onMounted(async () => {
           const currentVersion = currentInfo.bundle.id === 'builtin' ? currentInfo.native : currentInfo.bundle.version
           appVersion.value = currentVersion
 
-          // Compare and download update in the background if version is new
-          if (manifest.version && manifest.version !== currentVersion) {
+          // Compare and download update in the background only when the manifest is newer.
+          // Never replace the native bundle with an equal, older or unparseable version.
+          if (manifest.version && isNewerVersion(manifest.version, currentVersion)) {
             const versionInfo = await CapacitorUpdater.download({
               url: manifest.url,
               version: manifest.version
@@ -601,7 +641,7 @@ const confirmRestoreSplit = async (targetStep: 'edit' | 'share') => {
   const isDifferentSplit = store.splitId !== selectedHistorySplit.value.splitId
   
   if (hasActiveItems && isDifferentSplit) {
-    if (!window.confirm("You have an active split in progress. Loading this split will overwrite it. Proceed?")) {
+    if (!(await askConfirm("You have an active split in progress. Loading this split will overwrite it. Proceed?"))) {
       return
     }
   }
@@ -616,7 +656,7 @@ const confirmRestoreSplit = async (targetStep: 'edit' | 'share') => {
 }
 
 const clearHistory = async () => {
-  if (window.confirm("Are you sure you want to clear your saved splits history?")) {
+  if (await askConfirm("Are you sure you want to clear your saved splits history?", 'Clear')) {
     for (const split of savedSplits.value) {
       await removeStorageItem(`splat_image_${split.splitId}`)
     }
@@ -796,10 +836,13 @@ const toggleSplitEvenly = (item: any) => {
   store.saveToLocalStorage()
 }
 
+const OCR_IMAGE_MAX_DIM = 1600
+const OCR_IMAGE_QUALITY = 0.75
+
 const captureNativeImage = async (source: CameraSource) => {
   try {
     const image = await Camera.getPhoto({
-      quality: 90,
+      quality: 80,
       allowEditing: false,
       resultType: CameraResultType.Base64,
       source: source
@@ -807,25 +850,26 @@ const captureNativeImage = async (source: CameraSource) => {
     if (image.base64String) {
       const mimeType = `image/${image.format}`
       const dataUrl = `data:${mimeType};base64,${image.base64String}`
-      store.simulateOCR(dataUrl)
+      const compressed = await compressAndResizeImage(dataUrl, OCR_IMAGE_MAX_DIM, OCR_IMAGE_QUALITY)
+      store.simulateOCR(compressed)
     }
   } catch (e) {
     console.warn('Native camera capture cancelled or failed', e)
   }
 }
 
-const checkConfirmDataLoss = () => {
+const checkConfirmDataLoss = async () => {
   if (store.items.length > 0 || store.participants.length > 0) {
-    return confirm('Are you sure you want to discard your current split?')
+    return await askConfirm('Are you sure you want to discard your current split?', 'Discard')
   }
   return true
 }
 
 // Trigger native device camera
-const triggerCamera = () => {
-  if (!checkConfirmDataLoss()) return
+const triggerCamera = async () => {
+  if (!(await checkConfirmDataLoss())) return
   if (!isOnline.value) {
-    alert('Network Connection Required to Scan. Tap "Manual" instead.')
+    showNotice('Network Connection Required to Scan. Tap "Manual" instead.')
     return
   }
   if (isScanLimitReached.value) {
@@ -840,10 +884,10 @@ const triggerCamera = () => {
 }
 
 // Trigger gallery file picker
-const triggerGallery = () => {
-  if (!checkConfirmDataLoss()) return
+const triggerGallery = async () => {
+  if (!(await checkConfirmDataLoss())) return
   if (!isOnline.value) {
-    alert('Network Connection Required to Scan. Tap "Manual" instead.')
+    showNotice('Network Connection Required to Scan. Tap "Manual" instead.')
     return
   }
   if (isScanLimitReached.value) {
@@ -863,23 +907,24 @@ const onFileCaptured = (event: Event) => {
   if (target.files && target.files.length > 0) {
     const file = target.files[0]
     const reader = new FileReader()
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       const dataUri = e.target?.result as string
-      store.simulateOCR(dataUri)
+      const compressed = await compressAndResizeImage(dataUri, OCR_IMAGE_MAX_DIM, OCR_IMAGE_QUALITY)
+      store.simulateOCR(compressed)
     }
     reader.readAsDataURL(file)
   }
 }
 
 // Select a demo template to quickly test the app
-const loadDemoReceipt = (index: number) => {
-  if (!checkConfirmDataLoss()) return
+const loadDemoReceipt = async (index: number) => {
+  if (!(await checkConfirmDataLoss())) return
   store.simulateOCR(`demo_image_uri_${index}`)
 }
 
 // Start splitting manually by skipping OCR and initializing a blank item
-const startManualEntry = () => {
-  if (!checkConfirmDataLoss()) return
+const startManualEntry = async () => {
+  if (!(await checkConfirmDataLoss())) return
   store.reset()
   store.step = 'edit'
   store.addItem('New Item', 0)
@@ -1079,18 +1124,18 @@ const goBack = () => {
 }
 
 // Reset app back to landing page
-const handleReset = () => {
+const handleReset = async () => {
   const isHistoryBill = savedSplits.value.some(split => split.splitId === store.splitId)
   
   if (isHistoryBill) {
     if (store.isModified) {
-      if (!confirm('Are you sure you want to discard your edits? The original saved bill in history will not be affected.')) {
+      if (!(await askConfirm('Are you sure you want to discard your edits? The original saved bill in history will not be affected.', 'Discard'))) {
         return
       }
     }
   } else {
     if (store.items.length > 0 || store.participants.length > 0) {
-      if (!confirm('Are you sure you want to reset the current split? All items and participants will be deleted.')) {
+      if (!(await askConfirm('Are you sure you want to reset the current split? All items and participants will be deleted.', 'Reset'))) {
         return
       }
     }
@@ -3424,5 +3469,31 @@ const selectAllText = (event: Event) => {
       </div>
     </div>
   </Dialog>
+
+    <!-- In-app notice / confirm dialog -->
+    <Dialog
+      :visible="appNotice !== null"
+      modal
+      :header="appNotice?.title || 'Splat'"
+      :style="{ width: '88%', maxWidth: '340px' }"
+      :draggable="false"
+      class="dark:bg-slate-900"
+      @update:visible="(visible: boolean) => { if (!visible) handleNoticeDecision(false) }"
+    >
+      <p class="text-sm text-slate-200 leading-relaxed">{{ appNotice?.message }}</p>
+      <div class="flex gap-2 mt-4">
+        <Button
+          v-if="appNotice?.cancelText"
+          :label="appNotice?.cancelText"
+          class="p-button-outlined p-button-secondary flex-1 p-button-sm"
+          @click="handleNoticeDecision(false)"
+        />
+        <Button
+          :label="appNotice?.confirmText || 'OK'"
+          class="p-button-primary flex-1 p-button-sm font-bold"
+          @click="handleNoticeDecision(true)"
+        />
+      </div>
+    </Dialog>
   </div>
 </template>

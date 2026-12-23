@@ -9,6 +9,10 @@ const config: CapacitorConfig = {
     CapacitorUpdater: {
       autoUpdate: false
     },
+    Keyboard: {
+      resize: 'body',
+      style: 'dark'
+    },
     SplashScreen: {
       launchAutoHide: false,
       backgroundColor: '#0c0a09'
