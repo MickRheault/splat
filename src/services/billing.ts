@@ -24,10 +24,24 @@ export interface UsageInfo {
   expirationDate?: string | null;
 }
 
-export const DEFAULT_FREE_SCANS_LIMIT = 
+export const DEFAULT_FREE_SCANS_LIMIT =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_FREE_SCANS_LIMIT)
     ? parseInt(import.meta.env.VITE_FREE_SCANS_LIMIT, 10)
-    : 12;
+    : 3;
+
+export interface StorePrices {
+  trip?: string;
+  yearly?: string;
+}
+
+const PRODUCT_IDS: Record<'trip' | 'yearly', string> = {
+  trip: 'splat_14day_trip',
+  yearly: 'splat_yearly_pro',
+};
+
+function isUsablePublicKey(key: string | undefined): key is string {
+  return !!key && !key.startsWith('rc_') && !key.startsWith('sk_');
+}
 
 export function createDefaultUsage(): UsageInfo {
   return {
@@ -78,23 +92,26 @@ export class BillingManager {
     if (this.initialized) return;
 
     if (Capacitor.isNativePlatform()) {
-      const iosKey = import.meta.env.VITE_REVENUECAT_IOS_API_KEY || 'rc_ios_dummy_key';
-      const androidKey = import.meta.env.VITE_REVENUECAT_ANDROID_API_KEY || 'rc_android_dummy_key';
+      const iosKey = import.meta.env.VITE_REVENUECAT_IOS_API_KEY;
+      const androidKey = import.meta.env.VITE_REVENUECAT_ANDROID_API_KEY;
       const apiKey = Capacitor.getPlatform() === 'ios' ? iosKey : androidKey;
-      
+      if (!isUsablePublicKey(apiKey)) {
+        throw new Error('RevenueCat public SDK key is not configured for this platform.');
+      }
+
       try {
         const deviceId = await getDeviceId();
-        await Purchases.setLogLevel({ level: LOG_LEVEL.DEBUG });
+        await Purchases.setLogLevel({ level: import.meta.env.DEV ? LOG_LEVEL.DEBUG : LOG_LEVEL.WARN });
         await Purchases.configure({
-          apiKey: apiKey,
+          apiKey,
           appUserID: deviceId
         });
         this.initialized = true;
 
-        // Keep the existing appUserID and store association. Startup never grants
-        // a pass from SDK history or starts a new duration clock.
+        // Keep the existing appUserID and store association. Startup verifies the
+        // server-side record only — restorePurchases() is reserved for the explicit
+        // Restore Purchases button because it can prompt for store sign-in on iOS.
         try {
-          await Purchases.restorePurchases();
           await this.syncPurchase();
         } catch {
           console.warn('Purchase verification unavailable on startup; retry Restore purchases.');
@@ -142,23 +159,66 @@ export class BillingManager {
     );
   }
 
+  public isUserCancelledError(err: any): boolean {
+    if (!err) return false;
+    const code = err.code ?? err.readableErrorCode;
+    const msg = String(err.message || err.underlyingErrorMessage || err).toLowerCase();
+    return err.userCancelled === true ||
+      code === 1 || code === '1' ||
+      code === 'PURCHASE_CANCELLED_ERROR' || code === 'USER_CANCELLED' ||
+      msg.includes('cancel');
+  }
+
+  public async getStorePrices(): Promise<StorePrices> {
+    const prices: StorePrices = {};
+    if (!Capacitor.isNativePlatform()) return prices;
+    try {
+      const offerings = await Purchases.getOfferings();
+      const packages = offerings?.current?.availablePackages ?? [];
+      for (const pkg of packages) {
+        const productId = pkg?.product?.identifier;
+        const priceString = pkg?.product?.priceString;
+        if (!priceString) continue;
+        if (productId === PRODUCT_IDS.trip) prices.trip = priceString;
+        if (productId === PRODUCT_IDS.yearly) prices.yearly = priceString;
+      }
+    } catch (err) {
+      console.warn('Failed to load store offerings for pricing:', err);
+    }
+    const missing = (['trip', 'yearly'] as const).filter(key => !prices[key]);
+    for (const key of missing) {
+      try {
+        const type = key === 'trip' ? PRODUCT_CATEGORY.NON_SUBSCRIPTION : PRODUCT_CATEGORY.SUBSCRIPTION;
+        const { products } = await Purchases.getProducts({ productIdentifiers: [PRODUCT_IDS[key]], type });
+        const priceString = products?.[0]?.priceString;
+        if (priceString) prices[key] = priceString;
+      } catch (err) {
+        console.warn(`Failed to load store product price for ${key}:`, err);
+      }
+    }
+    return prices;
+  }
+
   public async purchase(option: 'trip' | 'yearly'): Promise<void> {
     const isNative = Capacitor.isNativePlatform();
     
     if (isNative) {
-      const productId = option === 'trip' ? 'splat_14day_trip' : 'splat_yearly_pro';
+      const productId = PRODUCT_IDS[option];
       let purchased = false;
       
       try {
         const offerings = await Purchases.getOfferings();
         if (offerings.current !== null && offerings.current.availablePackages.length > 0) {
-          const pkg = offerings.current.availablePackages.find(p => p.identifier === option);
+          const pkg = offerings.current.availablePackages.find(
+            p => p?.product?.identifier === productId || p.identifier === option
+          );
           if (pkg) {
             await Purchases.purchasePackage({ aPackage: pkg });
             purchased = true;
           }
         }
       } catch (err: any) {
+        if (this.isUserCancelledError(err)) throw err;
         console.warn('Failed to purchase package via offerings, trying direct product purchase:', err);
         if (this.isAlreadyOwnedError(err)) {
           console.log('Item already owned via offerings, activating pass...');
@@ -182,6 +242,7 @@ export class BillingManager {
             throw new Error(`Product not found: ${productId}`);
           }
         } catch (err: any) {
+          if (this.isUserCancelledError(err)) throw err;
           if (this.isAlreadyOwnedError(err)) {
             console.log('Item already owned on store, activating pass...');
             purchased = true;

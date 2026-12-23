@@ -1,7 +1,8 @@
 import { describe, expect, test, beforeEach, afterEach, vi } from 'vitest';
-import { billingManager, getDeviceId, type UsageInfo } from './billing';
+import { billingManager, createDefaultUsage, getDeviceId, type UsageInfo } from './billing';
 
 let isNativeVal = false;
+let platformVal: 'ios' | 'android' = 'android';
 const mockConfigure = vi.fn();
 const mockSetLogLevel = vi.fn();
 const mockGetCustomerInfo = vi.fn();
@@ -15,7 +16,7 @@ vi.mock('@capacitor/core', () => {
   return {
     Capacitor: {
       isNativePlatform: () => isNativeVal,
-      getPlatform: () => (isNativeVal ? 'android' : 'web'),
+      getPlatform: () => (isNativeVal ? platformVal : 'web'),
     },
   };
 });
@@ -42,6 +43,7 @@ vi.mock('@revenuecat/purchases-capacitor', () => {
     },
     LOG_LEVEL: {
       DEBUG: 0,
+      WARN: 3,
     },
     PRODUCT_CATEGORY: {
       NON_SUBSCRIPTION: 'NON_SUBSCRIPTION',
@@ -53,6 +55,8 @@ vi.mock('@revenuecat/purchases-capacitor', () => {
 beforeEach(() => {
     vi.restoreAllMocks();
     vi.resetAllMocks();
+    vi.stubEnv('VITE_REVENUECAT_IOS_API_KEY', 'appl_ios_test_key');
+    vi.stubEnv('VITE_REVENUECAT_ANDROID_API_KEY', 'goog_android_test_key');
     mockRestorePurchases.mockResolvedValue({ customerInfo: {} });
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ passType: 'trip', expirationDate: '2026-10-20T00:00:00.000Z', freeScansUsed: 0, freeScansLimit: 3, freeScansRemaining: 3 }))));
 });
@@ -69,6 +73,7 @@ describe('BillingManager - Core Billing Functions', () => {
     mockPurchaseStoreProduct.mockClear();
     mockRestorePurchases.mockClear();
     isNativeVal = false;
+    platformVal = 'android';
     billingManager.clearSimulatedUsage();
     (billingManager as any).initialized = false;
     (billingManager as any).fetchUsageCount = 0;
@@ -93,8 +98,9 @@ describe('BillingManager - Core Billing Functions', () => {
     expect(billingManager.isInitialized()).toBe(true);
   });
 
-  test('initialize configures RevenueCat SDK on native', async () => {
+  test('initialize configures RevenueCat SDK on native without restoring at startup', async () => {
     isNativeVal = true;
+    platformVal = 'android';
     mockConfigure.mockResolvedValue({});
     mockSetLogLevel.mockResolvedValue({});
 
@@ -102,10 +108,26 @@ describe('BillingManager - Core Billing Functions', () => {
 
     expect(mockSetLogLevel).toHaveBeenCalled();
     expect(mockConfigure).toHaveBeenCalledWith({
-      apiKey: import.meta.env.VITE_REVENUECAT_ANDROID_API_KEY || 'rc_android_dummy_key',
+      apiKey: 'goog_android_test_key',
       appUserID: 'test-device-id',
     });
+    expect(mockRestorePurchases).not.toHaveBeenCalled();
     expect(billingManager.isInitialized()).toBe(true);
+  });
+
+  test('initialize uses the iOS public key on iOS and fails when it is missing', async () => {
+    isNativeVal = true;
+    platformVal = 'ios';
+    mockConfigure.mockResolvedValue({});
+    mockSetLogLevel.mockResolvedValue({});
+
+    await billingManager.initialize();
+    expect(mockConfigure).toHaveBeenCalledWith({ apiKey: 'appl_ios_test_key', appUserID: 'test-device-id' });
+
+    (billingManager as any).initialized = false;
+    vi.stubEnv('VITE_REVENUECAT_IOS_API_KEY', '');
+    await expect(billingManager.initialize()).rejects.toThrow('RevenueCat public SDK key is not configured for this platform.');
+    expect(mockRestorePurchases).not.toHaveBeenCalled();
   });
 
   test('formatError handles various error shapes', () => {
@@ -361,13 +383,57 @@ test('restore keeps the server-verified original expiry and ignores historical S
   expect(provider).toHaveBeenCalledWith(expect.stringContaining('/api/sync-purchase'), expect.objectContaining({ body: JSON.stringify({ deviceId: 'test-device-id' }) }));
 });
 
-test('startup restores using the same device association then verifies without inventing a new expiry', async () => {
+test('startup verifies the device association without calling restorePurchases', async () => {
   isNativeVal = true;
   (billingManager as any).initialized = false;
-  mockRestorePurchases.mockResolvedValue({ customerInfo: { allPurchasedProductIdentifiers: ['splat_14day_trip'] } });
   const provider = vi.fn().mockResolvedValue(new Response(JSON.stringify({ passType: null, expirationDate: null })));
   vi.stubGlobal('fetch', provider);
   await billingManager.initialize();
   expect(mockConfigure).toHaveBeenCalledWith(expect.objectContaining({ appUserID: 'test-device-id' }));
+  expect(mockRestorePurchases).not.toHaveBeenCalled();
   expect(provider).toHaveBeenCalledWith(expect.stringContaining('/api/sync-purchase'), expect.objectContaining({ body: JSON.stringify({ deviceId: 'test-device-id' }) }));
+});
+
+test('cancelling the store payment sheet does not open a second payment sheet', async () => {
+  isNativeVal = true;
+  mockGetOfferings.mockResolvedValue({
+    current: { availablePackages: [{ identifier: '$rc_annual', product: { identifier: 'splat_yearly_pro' } }] },
+  });
+  mockPurchasePackage.mockRejectedValue({ userCancelled: true, message: 'Purchase was cancelled.' });
+  await expect(billingManager.purchase('yearly')).rejects.toMatchObject({ userCancelled: true });
+  expect(mockPurchaseStoreProduct).not.toHaveBeenCalled();
+  expect(mockGetProducts).not.toHaveBeenCalled();
+});
+
+test('cancelling the direct product sheet rethrows instead of retrying', async () => {
+  isNativeVal = true;
+  mockGetOfferings.mockResolvedValue({ current: null });
+  mockGetProducts.mockResolvedValue({ products: [{ identifier: 'splat_yearly_pro' }] });
+  mockPurchaseStoreProduct.mockRejectedValue({ code: '1', readableErrorCode: 'PURCHASE_CANCELLED_ERROR' });
+  await expect(billingManager.purchase('yearly')).rejects.toMatchObject({ code: '1' });
+});
+
+test('offerings packages match by product identifier even with custom package identifiers', async () => {
+  isNativeVal = true;
+  const pkg = { identifier: '$rc_annual', product: { identifier: 'splat_yearly_pro' } };
+  mockGetOfferings.mockResolvedValue({ current: { availablePackages: [pkg] } });
+  mockPurchasePackage.mockResolvedValue({});
+  await billingManager.purchase('yearly');
+  expect(mockPurchasePackage).toHaveBeenCalledWith({ aPackage: pkg });
+  expect(mockGetProducts).not.toHaveBeenCalled();
+});
+
+test('getStorePrices returns localized store price strings', async () => {
+  isNativeVal = true;
+  mockGetOfferings.mockResolvedValue({
+    current: { availablePackages: [
+      { identifier: '$rc_annual', product: { identifier: 'splat_yearly_pro', priceString: '฿899.00' } },
+      { identifier: 'trip', product: { identifier: 'splat_14day_trip', priceString: '฿79.00' } },
+    ] },
+  });
+  await expect(billingManager.getStorePrices()).resolves.toEqual({ yearly: '฿899.00', trip: '฿79.00' });
+});
+
+test('default free scan limit matches the server default', () => {
+  expect(createDefaultUsage().freeScansLimit).toBe(3);
 });
