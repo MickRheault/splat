@@ -102,10 +102,12 @@ Connect API key and fastlane `pilot` once uploads are automated.
 1. Internal testers first, then external (Beta App Review).
 2. Screenshots: 6.9-inch iPhone is mandatory (iPad not needed — the target is
    iPhone-only).
-3. App Store metadata: name, subtitle, description, keywords, support URL,
-   privacy policy `https://splat-bills.vercel.app/privacy.html`, age rating,
-   subscription metadata (price, duration, links to Terms/Privacy, Restore
-   Purchases — already in-app).
+3. App Store metadata: name, subtitle, description, keywords, support URL
+   (use `https://splat-bills.vercel.app/` with the Support footer link, or the
+   support email), privacy policy `https://splat-bills.vercel.app/privacy.html`,
+   terms of use `https://splat-bills.vercel.app/terms.html` (also references
+   Apple's Standard EULA), age rating, subscription metadata (price, duration,
+   links to Terms/Privacy, Restore Purchases — already in-app).
 4. Apple "trader status" (EU DSA): without declaring trader contact info the
    app cannot be distributed in the EU.
 

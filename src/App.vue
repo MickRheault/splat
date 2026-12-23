@@ -13,6 +13,7 @@ import { Clipboard } from '@capacitor/clipboard'
 import { CapacitorUpdater } from '@capgo/capacitor-updater'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { App } from '@capacitor/app'
+import { Browser } from '@capacitor/browser'
 import { billingManager } from './services/billing'
 import { API_BASE_URL, UPDATE_MANIFEST_URL } from './config'
 
@@ -200,6 +201,47 @@ window.addEventListener('offline', () => { isOnline.value = false })
 // Paywall / Subscription States
 const selectedPaywallOption = ref<'trip' | 'yearly'>('yearly')
 const isPurchasing = ref(false)
+const storePrices = ref<{ trip?: string; yearly?: string }>({})
+
+const tripPriceLabel = computed(() => storePrices.value.trip || '$1.99')
+const yearlyPriceLabel = computed(() => storePrices.value.yearly || '$9.99')
+const paymentProviderLabel = computed(() => {
+  const platform = Capacitor.getPlatform()
+  if (platform === 'ios') return 'App Store'
+  if (platform === 'android') return 'Google Play'
+  return 'App Store / Google Play'
+})
+
+const legalBaseUrl = API_BASE_URL.replace(/\/$/, '')
+const termsUrl = `${legalBaseUrl}/terms.html`
+const privacyUrl = `${legalBaseUrl}/privacy.html`
+const appleEulaUrl = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/'
+
+const openExternalUrl = async (url: string) => {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Browser.open({ url })
+    } catch (e) {
+      console.warn('Failed to open external URL', e)
+    }
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+const loadStorePrices = async () => {
+  if (!Capacitor.isNativePlatform()) return
+  try {
+    const prices = await billingManager.getStorePrices()
+    storePrices.value = { ...storePrices.value, ...prices }
+  } catch (e) {
+    console.warn('Failed to load store prices', e)
+  }
+}
+
+watch(() => store.showPaywall, (open) => {
+  if (open) loadStorePrices()
+})
 
 const handlePaywallPurchase = async () => {
   if (isPurchasing.value) return
@@ -215,10 +257,10 @@ const handlePaywallPurchase = async () => {
     alert(`Purchase Activated! Your ${option === 'trip' ? '14-Day Pass' : 'Yearly Pro'} plan is now active. Try scanning your receipt again!`)
   } catch (e: any) {
     console.error('Purchase failed:', e)
-    if (e.userCancelled) {
+    if (billingManager.isUserCancelledError(e)) {
       console.log('User cancelled purchase')
     } else {
-      alert('Purchase failed:\n' + billingManager.formatError(e))
+      alert('Purchase could not be completed. Please try again or use Restore Purchases.')
     }
   } finally {
     isPurchasing.value = false
@@ -1439,7 +1481,9 @@ const selectAllText = (event: Event) => {
         <span>© 2026 Splat App. Built for iOS & Android.</span>
       </div>
       <div class="flex items-center gap-5">
+        <a href="/terms.html" target="_blank" class="hover:text-slate-300 transition-colors">Terms of Use</a>
         <a href="/privacy.html" target="_blank" class="hover:text-slate-300 transition-colors">Privacy Policy</a>
+        <a href="mailto:michael.rheault@gmail.com?subject=Splat%20Support" class="hover:text-slate-300 transition-colors">Support</a>
       </div>
     </footer>
   </div>
@@ -2853,16 +2897,19 @@ const selectAllText = (event: Event) => {
                 <span class="font-extrabold text-sm text-slate-100">Yearly Pro Pass</span>
               </div>
               <p class="text-[10px] text-secondary mt-0.5">
-                Full 1 year access • $0.83 / month
+                Full 1 year access • auto-renews yearly
               </p>
             </div>
 
             <!-- Price -->
             <div class="flex flex-col items-end shrink-0">
-              <span class="font-black text-primary text-base">$9.99</span>
+              <span class="font-black text-primary text-base">{{ yearlyPriceLabel }}</span>
               <span class="text-[9px] font-semibold text-secondary">/ year</span>
             </div>
           </div>
+          <p v-if="selectedPaywallOption === 'yearly'" class="text-[9px] text-slate-500 leading-snug px-1">
+            Yearly Pro Pass is an auto-renewing subscription. Payment is charged to your {{ paymentProviderLabel }} account at confirmation of purchase. It renews automatically for the same price each year unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in your store account settings.
+          </p>
 
           <!-- Option 2: 14-Day Trip Pass -->
           <div 
@@ -2888,7 +2935,7 @@ const selectAllText = (event: Event) => {
 
             <!-- Price -->
             <div class="flex flex-col items-end shrink-0">
-              <span class="font-black text-primary text-base">$1.99</span>
+              <span class="font-black text-primary text-base">{{ tripPriceLabel }}</span>
               <span class="text-[9px] font-semibold text-secondary">14 days</span>
             </div>
           </div>
@@ -2896,7 +2943,7 @@ const selectAllText = (event: Event) => {
 
         <!-- Call to Action button -->
         <Button 
-          :label="isPurchasing ? 'Processing...' : (selectedPaywallOption === 'yearly' ? 'Unlock Yearly Pro — $9.99' : 'Get 14-Day Pass — $1.99')" 
+          :label="isPurchasing ? 'Processing...' : (selectedPaywallOption === 'yearly' ? `Unlock Yearly Pro — ${yearlyPriceLabel}` : `Get 14-Day Pass — ${tripPriceLabel}`)" 
           icon="pi pi-bolt" 
           class="w-full p-button-lg mt-1 font-extrabold" 
           :loading="isPurchasing"
@@ -2916,11 +2963,31 @@ const selectAllText = (event: Event) => {
         <p class="text-[10px] text-slate-500 text-center leading-normal">
           By upgrading, you agree to our 
           <a 
-            href="https://splat-bills.vercel.app/privacy.html" 
+            :href="termsUrl" 
             target="_blank" 
             rel="noopener noreferrer" 
             class="underline text-slate-400 hover:text-slate-200"
-          >Terms and Privacy Policy</a>. Secure payment processed by Google Play / App Store.
+            @click.prevent="openExternalUrl(termsUrl)"
+          >Terms of Use</a>
+          and
+          <a 
+            :href="privacyUrl" 
+            target="_blank" 
+            rel="noopener noreferrer" 
+            class="underline text-slate-400 hover:text-slate-200"
+            @click.prevent="openExternalUrl(privacyUrl)"
+          >Privacy Policy</a>.
+          <template v-if="Capacitor.getPlatform() === 'ios'">
+            Apple's Standard EULA also applies:
+            <a
+              :href="appleEulaUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="underline text-slate-400 hover:text-slate-200"
+              @click.prevent="openExternalUrl(appleEulaUrl)"
+            >Apple Standard EULA</a>.
+          </template>
+          Secure payment processed by {{ paymentProviderLabel }}.
         </p>
       </div>
     </Dialog>
