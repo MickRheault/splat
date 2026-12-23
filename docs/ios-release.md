@@ -46,11 +46,18 @@ Create an app record with bundle ID `com.mickrheault.splat`.
 
 Products (must match the server allow-list and RevenueCat entitlements):
 
-- `splat_14day_trip` — 14-day pass. Use a **non-renewing subscription** product
-  in the same subscription group (the server grants 14 days from verified
-  purchase date).
-- `splat_yearly_pro` — **auto-renewable subscription** in the same group
+- `splat_14day_trip` — 14-day pass. Create an App Store Connect product of type
+  **Non-Renewing Subscription** (not a consumable). It does **not** belong to a
+  subscription group — only auto-renewable subscriptions live in groups. The
+  server grants 14 days from the verified purchase date.
+- `splat_yearly_pro` — **Auto-Renewable Subscription** in a subscription group
   (`trip` and `yearly` entitlements in RevenueCat).
+
+Verify in RevenueCat that the iOS products expose the same store identifiers
+(`splat_14day_trip`, `splat_yearly_pro`). The server reads one-off purchases from
+the customer's `non_subscriptions` record; if RevenueCat reports the 14-day pass
+under `subscriptions` instead, the server mapping in `server/billing.ts` needs to
+change before TestFlight purchases will verify.
 
 App Privacy answers to prepare: bill photos sent to the AI provider for OCR,
 device identifier (billing/quota), product interaction/usage diagnostics. Check
@@ -76,24 +83,19 @@ account is needed.
 must increase per App Store release. `CURRENT_PROJECT_VERSION`
 (CFBundleVersion) must be unique per upload and is rejected if reused.
 
-Before each archive/upload, bump the build number:
+The `App` scheme is shared in the repo, so command-line builds work on a fresh
+checkout:
 
 ```bash
 cd ios/App
 agvtool new-version -all $(date +%Y%m%d%H%M)
+xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath build/App.xcarchive archive
 ```
 
-Then archive in Xcode (Product → Archive) and upload to TestFlight, or use:
-
-```bash
-xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-  -archivePath build/App.xcarchive archive
-xcrun altool --upload-app -f build/App.xcarchive/Products/Applications/App.ipa \
-  --type ios -u <apple-id> -p <app-specific-password>
-```
-
-(Prefer `xcrun notarytool`/Xcode Organizer upload or a fastlane `pilot` lane once
-this is automated.)
+Upload from Xcode Organizer (Window → Organizer → Distribute App → App Store
+Connect), from the Transporter app with the exported `.ipa`, or with an App Store
+Connect API key and fastlane `pilot` once uploads are automated.
 
 ## 5. TestFlight and submission
 
