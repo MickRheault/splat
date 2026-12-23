@@ -1,0 +1,70 @@
+name: iOS Verify
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.ts'
+      - 'vite.config.ts'
+      - 'tailwind.config.js'
+      - 'postcss.config.js'
+      - 'public/**'
+      - '.github/workflows/ios-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-build:
+    name: Build iOS simulator (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle and sync iOS
+        env:
+          VITE_API_BASE_URL: https://splat-bills.vercel.app
+          VITE_REVENUECAT_IOS_API_KEY: appl_ci_validation_key
+          VITE_REVENUECAT_ANDROID_API_KEY: goog_ci_validation_key
+        run: npm run build:ios
+
+      - name: Verify no OTA zips are bundled for iOS
+        run: |
+          if ls ios/App/App/public/updates/*.zip >/dev/null 2>&1; then
+            echo "::error::OTA zips were copied into the iOS app bundle"
+            exit 1
+          fi
+
+      - name: Build iOS app for simulator (unsigned)
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+        timeout-minutes: 25

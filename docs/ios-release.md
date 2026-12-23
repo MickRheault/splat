@@ -24,10 +24,14 @@ already cross-platform.
 git clone https://github.com/MickRheault/splat.git && cd splat
 npm ci
 cp .env.example .env   # set VITE_API_BASE_URL=https://splat-bills.vercel.app and the RevenueCat keys
-npm run build          # REQUIRED before cap sync — cap sync copies dist/
-npx cap sync ios
+npm run build:ios      # builds, strips OTA zips from the iOS bundle, then runs cap sync ios
 npx cap open ios
 ```
+
+`npm run build` alone (used by the web/Vercel build) keeps `dist/updates/*.zip`
+so OTA archives stay downloadable; `build:ios` builds the same bundle with
+`CAP_IOS_BUILD=1` so `vite.config.ts` removes those zips from `dist/updates`
+before `cap sync` copies the web assets into the app.
 
 In Xcode:
 
@@ -121,5 +125,10 @@ Connect API key and fastlane `pilot` once uploads are automated.
 - **OTA updates**: the Capgo JS update flow (`public/updates/update.json`) runs
   on iOS too, but Apple reviews live updates strictly. Keep updates JS-only and
   never change the app's core purpose.
-- **Native CI**: `deploy-ota.yml` builds the web bundle only. Add a macOS
-  runner job (fastlane `match` + `pilot`) for repeatable TestFlight uploads.
+- **Native CI**: `deploy-ota.yml` builds the web bundle only. Two iOS workflows
+  exist: `ios-verify.yml` (PR gate: `build:ios` + unsigned simulator
+  `xcodebuild`) and `ios-release.yml` (manual `workflow_dispatch` archive +
+  TestFlight upload). The release workflow needs these `Production` environment
+  secrets: `APPLE_TEAM_ID`, `APPSTORE_API_KEY_ID`, `APPSTORE_API_ISSUER_ID`,
+  `APPSTORE_API_PRIVATE_KEY` (base64-encoded `.p8`), plus the two RevenueCat
+  keys. Until those are configured, use Xcode Organizer to upload.
