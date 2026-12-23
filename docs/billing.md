@@ -22,11 +22,12 @@ Configure RevenueCat's webhook URL as
 `Bearer <REVENUECAT_WEBHOOK_SECRET>`. Enable purchase, renewal, non-renewing
 purchase, expiration, cancellation, billing issue, product change, extension,
 and transfer events. The handler refreshes authoritative customer state;
-it does not derive a pass from the event's claimed entitlement or expiry. The
-existing immediate revocation behavior is preserved when the verified subscription
-reports cancellation (`unsubscribe_detected_at`), a billing issue, or a refund. Restore does
-not reactivate that subscription while the flag remains. A different cancellation
-or grace-period policy requires a separate product decision.
+it does not derive a pass from the event's claimed entitlement or expiry. Access
+follows the paid period: turning off auto-renew (`unsubscribe_detected_at`) or a
+pending billing issue does not revoke a subscription the customer already paid
+for; access continues until the verified `expires_date`. Refunds
+(`refunded_at`) revoke immediately. Restore does not reactivate a refunded
+purchase. A different cancellation policy requires a separate product decision.
 
 The OTA GitHub Actions job selects the **Production** GitHub environment.
 Configure `VITE_REVENUECAT_ANDROID_API_KEY` and `VITE_REVENUECAT_IOS_API_KEY` as
@@ -53,9 +54,13 @@ The server reads RevenueCat's customer record using
 [`GET /v1/subscribers/{app_user_id}`](https://www.revenuecat.com/docs/api-v1/customers).
 Known product IDs are `splat_14day_trip` and `splat_yearly_pro` (including Android
 base-plan suffixes). Verified products linked to `trip` or `yearly` entitlements
-are supported too. Production accepts production receipts; local/staging accept
-sandbox receipts. Use a staging-targeted native build for TestFlight/store sandbox
-QA, rather than granting sandbox passes in production.
+are supported too. Production accepts both production and store-sandbox receipts:
+App Store Review and TestFlight always purchase against Apple's sandbox from the
+production binary, so sandbox receipts must activate passes there. Isolated
+local/staging test namespaces accept sandbox receipts only. Use a
+staging-targeted native build for TestFlight/store sandbox QA where you do not
+want to touch production data, rather than granting sandbox passes in production
+for non-store testing.
 
 A subscription uses its verified expiration date. A non-renewing purchase without
 an expiry gets 14 or 365 days **from its verified purchase date**. Restore,

@@ -131,11 +131,20 @@ test.each(['provider-offline', 'missing-key', 'redis-offline', 'missing-date', '
   expect(provider.mock.calls.some(([url]) => String(url).includes('generativelanguage'))).toBe(false);
 });
 
-test('sandbox receipts cannot activate production passes', async () => {
+test('sandbox receipts activate passes in production for App Review and TestFlight', async () => {
   const payload = rc('2026-10-01T00:00:00Z'); payload.subscriber.non_subscriptions.splat_14day_trip[0]!.is_sandbox = true;
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload))));
   const res = response(); await syncPurchase({ method: 'POST', body: { deviceId: 'device' } }, res);
-  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: null }));
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: 'trip', expirationDate: '2026-10-15T00:00:00.000Z' }));
+});
+
+test('isolated test namespaces accept sandbox receipts only', async () => {
+  vi.stubEnv('BILLING_ENV', 'staging'); vi.stubEnv('VERCEL_ENV', 'preview');
+  vi.stubEnv('BILLING_TEST_NAMESPACE', 'qa'); vi.stubEnv('BILLING_TEST_MODE', 'true');
+  vi.stubEnv('BILLING_TEST_KV_REST_API_URL', 'http://test-redis'); vi.stubEnv('BILLING_TEST_KV_REST_API_TOKEN', 'test-only-token');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(rc('2026-10-01T00:00:00Z')))));
+  const res = response(); await syncPurchase({ method: 'POST', body: { deviceId: 'device' } }, res);
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: null, expirationDate: null }));
 });
 
 test('Android base-plan subscriptions preserve the RevenueCat expiry', async () => {
@@ -180,7 +189,7 @@ test('a genuinely new verified transaction can activate an expired pass with its
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: 'trip', expirationDate: '2026-10-30T00:00:00.000Z' }));
 });
 
-test.each(['unsubscribe_detected_at', 'billing_issues_detected_at', 'refunded_at'])('existing immediate revocation is preserved when RevenueCat reports %s', async (field) => {
+test.each(['unsubscribe_detected_at', 'billing_issues_detected_at'])('paid access continues while in period when RevenueCat reports %s', async (field) => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ subscriber: {
     entitlements: { yearly: { product_identifier: 'splat_yearly_pro', expires_date: '2027-02-01T00:00:00Z' } },
     subscriptions: { splat_yearly_pro: { is_sandbox: false, purchase_date: '2026-02-01T00:00:00Z', expires_date: '2027-02-01T00:00:00Z', [field]: '2026-10-09T00:00:00Z' } },
@@ -188,6 +197,27 @@ test.each(['unsubscribe_detected_at', 'billing_issues_detected_at', 'refunded_at
   } }))));
   for (let i = 0; i < 2; i++) {
     const res = response(); await syncPurchase({ method: 'POST', body: { deviceId: 'device' } }, res);
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: null }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: 'yearly', expirationDate: '2027-02-01T00:00:00.000Z' }));
   }
+});
+
+test('refunded subscriptions are revoked immediately', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ subscriber: {
+    entitlements: { yearly: { product_identifier: 'splat_yearly_pro', expires_date: '2027-02-01T00:00:00Z' } },
+    subscriptions: { splat_yearly_pro: { is_sandbox: false, purchase_date: '2026-02-01T00:00:00Z', expires_date: '2027-02-01T00:00:00Z', refunded_at: '2026-10-09T00:00:00Z' } },
+    non_subscriptions: {}
+  } }))));
+  const res = response(); await syncPurchase({ method: 'POST', body: { deviceId: 'device' } }, res);
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: null }));
+});
+
+test('unsubscribed subscriptions expire at their verified expiry date', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({ subscriber: {
+    entitlements: { yearly: { product_identifier: 'splat_yearly_pro', expires_date: '2027-02-01T00:00:00Z' } },
+    subscriptions: { splat_yearly_pro: { is_sandbox: false, purchase_date: '2026-02-01T00:00:00Z', expires_date: '2027-02-01T00:00:00Z', unsubscribe_detected_at: '2026-10-09T00:00:00Z' } },
+    non_subscriptions: {}
+  } }))));
+  vi.setSystemTime(new Date('2027-02-01T00:00:01Z'));
+  const res = response(); await syncPurchase({ method: 'POST', body: { deviceId: 'device' } }, res);
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ passType: null }));
 });
