@@ -79,7 +79,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Manual entry and bill allocation work out of the box with zero external credentials. For OCR bill scanning, set `GEMINI_API_KEY` and Redis variables in `.env`. For native in-app purchases, refer to the [Billing Setup Guide](docs/billing.md). For running and extending the Playwright suite, see the [E2E Testing Guide](docs/e2e-testing.md).
+Manual entry and bill allocation work out of the box with zero external credentials. For OCR bill scanning, set `GEMINI_API_KEY` and Redis variables in `.env`. For native in-app purchases, refer to the [Billing Setup Guide](docs/billing.md). For running and extending the Playwright suite, see the [E2E Testing Guide](docs/e2e-testing.md). For building and shipping the iOS app, see the [iOS Release Guide](docs/ios-release.md).
 
 ### Scripts
 

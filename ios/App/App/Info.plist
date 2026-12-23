@@ -24,6 +24,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Splat uses the camera to photograph your receipt so it can read the items and split the bill.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Splat lets you choose a photo of a receipt from your library so it can read the items and split the bill.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Splat saves receipt images you share to your photo library.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
