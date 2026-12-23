@@ -96,7 +96,10 @@ export async function syncPass(kv: Redis, deviceId: string): Promise<Pass> {
   const subscriber = payload?.subscriber;
   if (!subscriber || typeof subscriber !== 'object' || !subscriber.entitlements ||
       !subscriber.subscriptions || !subscriber.non_subscriptions) throw new Error('Invalid RevenueCat response');
-  const sandbox = testNamespace() !== null;
+  // Production must accept Apple/Google sandbox receipts: App Store Review and
+  // TestFlight always purchase against the store sandbox from the production
+  // binary. Isolated test namespaces accept sandbox receipts only.
+  const requireSandbox = testNamespace() !== null;
   const candidates: Pass[] = [];
   const productIds = new Set([...Object.keys(subscriber.subscriptions), ...Object.keys(subscriber.non_subscriptions)]);
   for (const productId of productIds) {
@@ -108,12 +111,14 @@ export async function syncPass(kv: Redis, deviceId: string): Promise<Pass> {
     const transactions = subscriber.non_subscriptions[productId] ?? [];
     if (!Array.isArray(transactions)) throw new Error('Invalid RevenueCat transactions');
     const entitlement = subscriber.entitlements[passType];
-    // Preserve the existing backend's immediate cancellation/billing-issue rule.
-    // Restore cannot reactivate a subscription while the verified flag remains.
-    if (subscription?.unsubscribe_detected_at || subscription?.billing_issues_detected_at || subscription?.refunded_at) continue;
+    // Paid-through-period policy: turning off auto-renew or a pending billing
+    // issue does not revoke access the customer already paid for. Refunds and
+    // the verified expiry date end access.
+    if (subscription?.refunded_at) continue;
     const purchases = subscription ? [subscription] : transactions;
     for (const purchase of purchases) {
-      if (purchase.is_sandbox !== sandbox) continue;
+      if (purchase.refunded_at) continue;
+      if (requireSandbox && purchase.is_sandbox !== true) continue;
       const purchaseMs = Date.parse(purchase.purchase_date ?? '');
       if (!Number.isFinite(purchaseMs)) throw new Error('Missing verified purchase date');
       const mapped = entitlement?.product_identifier === productId ? entitlement : null;

@@ -38,7 +38,7 @@ test('duplicate non-renewing purchase webhooks keep the original expiry instead 
   }
   expect(set).toHaveBeenCalledWith('verified-pass:v1:test-device', expect.objectContaining({ source: 'revenuecat', passType: 'trip', expirationDate: '2026-10-15T00:00:00.000Z' }), expect.any(Object));
 });
-test('cancellation preserves immediate revocation when RevenueCat confirms cancellation', async () => {
+test('cancellation keeps paid access until the verified expiry date', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ subscriber: {
     entitlements: { yearly: { product_identifier: 'splat_yearly_pro', expires_date: '2027-02-01T00:00:00Z' } },
     subscriptions: { splat_yearly_pro: { purchase_date: '2026-02-01T00:00:00Z', expires_date: '2027-02-01T00:00:00Z', is_sandbox: false, unsubscribe_detected_at: '2026-10-09T00:00:00Z' } },
@@ -46,7 +46,7 @@ test('cancellation preserves immediate revocation when RevenueCat confirms cance
   } }))));
   const res = response(); await handler(request('CANCELLATION'), res);
   expect(res.status).toHaveBeenCalledWith(200);
-  expect(set).toHaveBeenCalledWith('verified-pass:v1:test-device', expect.objectContaining({ passType: null }), expect.any(Object));
+  expect(set).toHaveBeenCalledWith('verified-pass:v1:test-device', expect.objectContaining({ passType: 'yearly', expirationDate: '2027-02-01T00:00:00.000Z' }), expect.any(Object));
 });
 test('unrelated webhook events are acknowledged without touching billing', async () => {
   const res = response(); await handler(request('TEST'), res);
